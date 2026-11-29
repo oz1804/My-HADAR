@@ -7,9 +7,11 @@ export default function ValidationRulesProvider({ children }) {
 
   useEffect(() => {
     let cancelled = false;
-    const reload = () => getValidationRules().then(r => { if (!cancelled) setRules(r); });
+    const reload = () => getValidationRules().then(r => { if (!cancelled) setRules(r); }, () => {});
     // שינוי בלשונית אחרת (storage) או במסך הניהול באותה לשונית
     const onStorage = (e) => { if (!e.key || e.key === 'appValidationRules') reload(); };
+    // טעינה ראשונה (מול ה-API זה המקור; בנתוני הדמו זה אותו עותק)
+    reload();
     window.addEventListener(VALIDATION_RULES_CHANGED, reload);
     window.addEventListener('storage', onStorage);
     return () => {

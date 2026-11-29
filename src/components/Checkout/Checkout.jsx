@@ -51,6 +51,7 @@ export default function Checkout({
     headerBuyer,                 
     headerRequester,
     headerServiceApprover,       
+    hasServiceLines,
     lines, 
     selectedLineIds, setSelectedLineIds,
     isBudgetMixed, 
@@ -173,6 +174,7 @@ export default function Checkout({
         headerRequester={headerRequester}
         onHeaderRequesterChange={handleHeaderRequesterChange}
         headerServiceApprover={headerServiceApprover} 
+        hasServiceLines={hasServiceLines}
         onHeaderServiceApproverChange={handleHeaderServiceApproverChange} 
         buyerNotes={buyerNotes}
         onHeaderNotesChange={handleHeaderNotesChange}

@@ -1,5 +1,14 @@
 import { useState, useEffect } from 'react';
 import data from '../../data/data.json';
+import { withServiceApproverDefault, withoutGoodsApprover, headerServiceApproverOf, isServiceLine } from '../../utils/lineDefaults';
+
+// טקסט חופשי שהוקלד לסוג הוצאה / יחידה מממנת - לא רלוונטי בשורת מלאי
+const withoutExpenseText = (lovText) => {
+  const next = { ...(lovText || {}) };
+  delete next.expenditureTypeId;
+  delete next.expenditureOrgId;
+  return next;
+};
 
 export default function useCheckout({ 
   cartLines = [], 
@@ -26,7 +35,7 @@ export default function useCheckout({
   // --- סטייטים חדשים עבור קניין, מזמין ומאשר שירות ברמת הכותרת ---
   const [headerBuyer, setHeaderBuyer] = useState('');
   const [headerRequester, setHeaderRequester] = useState('');
-  const [headerServiceApprover, setHeaderServiceApprover] = useState(currentUser?.firstName || '');
+  const [headerServiceApprover, setHeaderServiceApprover] = useState('');
 
   const [lines, setLines] = useState([]);
   const [selectedLineIds, setSelectedLineIds] = useState([]);
@@ -79,7 +88,8 @@ export default function useCheckout({
             lineDistributions = createDefaultDist();
           }
 
-          return {
+          // טעינה מהסל: שורת טובין בלי מאשר שירות; בשורת שירות הערך נשאר כמו שנשמר
+          return withoutGoodsApprover({
             ...line,
             lineNumber: line.lineNumber || idx + 1,
             lineType: line.lineType || "טובין",
@@ -97,10 +107,11 @@ export default function useCheckout({
             justification: line.justification || "",
             needByDate: defaultDate,
             buyer: line.buyer || "",
-            requester: line.requester || "", 
+            // המזמין כברירת מחדל: המשתמש שיוצר את הדרישה
+            requester: line.requester || currentUser?.id || "",
             serviceApprover: line.serviceApprover || "", 
             distributions: lineDistributions
-          };
+          });
         });
       });
     } else {
@@ -127,10 +138,8 @@ export default function useCheckout({
     const isAllSameRequester = lines.every(line => String(line.requester || '') === firstRequester);
     setHeaderRequester(isAllSameRequester ? firstRequester : 'mixed');
 
-    // --- בדיקת מאשר שירות מעורב ---
-    const firstServiceApprover = String(lines[0].serviceApprover || '');
-    const isAllSameServiceApprover = lines.every(line => String(line.serviceApprover || '') === firstServiceApprover);
-    setHeaderServiceApprover(isAllSameServiceApprover ? firstServiceApprover : 'mixed');
+    // --- מאשר שירות: לפי שורות השירות בלבד (שורות טובין לא נספרות) ---
+    setHeaderServiceApprover(headerServiceApproverOf(lines).value);
 
     // בדיקת תקציב מעורב
     let allDists = [];
@@ -192,7 +201,9 @@ export default function useCheckout({
         functionalAmount: (Number(dist.quantity) || 0) * currentPrice * currentRate
       }));
     }
-    return updatedLine;
+    // שורת שירות: מאשר השירות עוקב אחרי המזמין (אם לא נבחר מאשר אחר).
+    // שינוי ישיר של מאשר השירות נשמר כמו שהוא - גם ריק, כדי שהוולידציה תסמן אותו
+    return field === 'serviceApprover' ? withoutGoodsApprover(updatedLine) : withServiceApproverDefault(updatedLine, line.requester);
   };
 
   const handleLineFieldChange = (lineId, field, value) => {
@@ -206,6 +217,8 @@ export default function useCheckout({
       
       Object.keys(fieldsToApply).forEach(key => {
         const val = fieldsToApply[key];
+        if (key === 'serviceApprover' && !isServiceLine(line)) return; // מאשר שירות - לשורות שירות בלבד
+        if (['destinationType', 'subInventory'].includes(key) && isServiceLine(line)) return; // שורת שירות נשארת בהוצאה
         if (val !== '__MIXED__' && val !== undefined) updatedLine[key] = val;
       });
       
@@ -219,6 +232,9 @@ export default function useCheckout({
         updatedLine.rate = foundRate ? foundRate.rate : 1;
       }
       
+      // יעד מלאי: אין מחסן בהוצאה, ואין סוג הוצאה / יחידה מממנת במלאי
+      const isExpense = updatedLine.destinationType !== 'Inventory';
+      if (isExpense) updatedLine.subInventory = '';
       if (newDists && newDists.length > 0) {
         const currentRate = updatedLine.rate || 1;
         const currentPrice = updatedLine.unitPrice || 0;
@@ -235,13 +251,19 @@ export default function useCheckout({
             functionalAmount: finalQty * currentPrice * currentRate,
             projectId: bd.projectId === '__MIXED__' ? '' : bd.projectId,
             taskId: bd.taskId === '__MIXED__' ? '' : bd.taskId,
-            expenditureTypeId: bd.expenditureTypeId === '__MIXED__' ? '' : bd.expenditureTypeId,
-            expenditureOrgId: bd.expenditureOrgId === '__MIXED__' ? '' : bd.expenditureOrgId,
-            lovText: { ...(bd.lovText || {}) }   // טקסט שהוקלד ולא זוהה - כדי שיוצג כשגיאה בשורה
+            // סוג הוצאה ויחידה מממנת - רק לשורות שהיעד שלהן הוצאה
+            expenditureTypeId: isExpense ? (bd.expenditureTypeId === '__MIXED__' ? '' : bd.expenditureTypeId) : '',
+            expenditureOrgId: isExpense ? (bd.expenditureOrgId === '__MIXED__' ? '' : bd.expenditureOrgId) : '',
+            lovText: isExpense ? { ...(bd.lovText || {}) } : withoutExpenseText(bd.lovText)   // טקסט שהוקלד ולא זוהה - כדי שיוצג כשגיאה בשורה
           };
         });
       }
-      return updatedLine;
+      if (!isExpense) {
+        updatedLine.distributions = (updatedLine.distributions || []).map(d => ({ ...d, expenditureTypeId: '', expenditureOrgId: '', lovText: withoutExpenseText(d.lovText) }));
+      }
+      // מאשר שנבחר בעדכון הקבוצתי נשמר כמו שהוא; אחרת הוא עוקב אחרי המזמין
+      const approverSet = fieldsToApply.serviceApprover !== undefined && fieldsToApply.serviceApprover !== '__MIXED__';
+      return approverSet ? withoutGoodsApprover(updatedLine) : withServiceApproverDefault(updatedLine, line.requester);
     }));
   };
 
@@ -281,7 +303,7 @@ export default function useCheckout({
       
       serviceApprover: newLineData.serviceApprover || "",
       buyer: newLineData.buyer || "",
-      requester: newLineData.requester || "",
+ requester: newLineData.requester || currentUser?.id || "",
       
       distributions: newLineData.distributions.map(dist => ({
         id: Date.now() + Math.random(),
@@ -296,7 +318,7 @@ export default function useCheckout({
       }))
     };
 
-    setLines(prev => [...prev, newLine]);
+    setLines(prev => [...prev, withServiceApproverDefault(newLine)]);
   };
 
   const handleHeaderOrgChange = (orgId) => {
@@ -320,14 +342,15 @@ export default function useCheckout({
   const handleHeaderRequesterChange = (requesterId) => {
     setHeaderRequester(requesterId);
     if (requesterId !== 'mixed') {
-      setLines(prevLines => prevLines.map(line => ({ ...line, requester: requesterId })));
+      setLines(prevLines => prevLines.map(line => withServiceApproverDefault({ ...line, requester: requesterId }, line.requester)));
     }
   };
 
   const handleHeaderServiceApproverChange = (approverId) => {
     setHeaderServiceApprover(approverId);
     if (approverId !== 'mixed') {
-      setLines(prevLines => prevLines.map(line => ({ ...line, serviceApprover: approverId })));
+      // מחלחל לשורות השירות בלבד
+      setLines(prevLines => prevLines.map(line => (isServiceLine(line) ? { ...line, serviceApprover: approverId } : line)));
     }
   };
 
@@ -446,6 +469,7 @@ export default function useCheckout({
   const hasExpenseLines = lines.some(line => line.destinationType === 'Expense');
 
   return {
+    hasServiceLines: lines.some(isServiceLine),
     headerOrg, setHeaderOrg,
     buyerNotes, setBuyerNotes,
     justification, setJustification,

@@ -19,6 +19,7 @@ export default function CheckoutHeader({
   headerRequester,
   onHeaderRequesterChange,
   headerServiceApprover,
+  hasServiceLines = false,       // מאשר שירות מוצג רק כשיש בדרישה לפחות שורת שירות אחת
   onHeaderServiceApproverChange,
 
   buyerNotes, 
@@ -113,7 +114,7 @@ export default function CheckoutHeader({
               <FieldMessageBelow messages={hm('inventoryOrg')} />
             </div>
 
-            <div data-validation-field="requester">
+            <div className={hasServiceLines ? '' : 'md:col-span-2'} data-validation-field="requester">
               <FieldLabelRow messages={hm('requester')}>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">מזמין</label>
               </FieldLabelRow>
@@ -136,9 +137,11 @@ export default function CheckoutHeader({
               <FieldMessageBelow messages={hm('requester')} />
             </div>
 
+            {/* מאשר שירות: רק כשיש שורות שירות; הערך מחלחל לשורות השירות בלבד */}
+            {hasServiceLines && (
             <div data-validation-field="serviceApprover">
               <FieldLabelRow messages={hm('serviceApprover')}>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">מאשר שירות</label>
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">מאשר שירות <span className="font-medium text-gray-400 dark:text-gray-500">· לשורות השירות</span></label>
               </FieldLabelRow>
               {headerServiceApprover === 'mixed' ? (
                 <div className="w-full p-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-sm font-bold text-gray-500 border border-dashed border-gray-300 dark:border-gray-600 flex items-center justify-center">
@@ -146,6 +149,7 @@ export default function CheckoutHeader({
                 </div>
               ) : (
                 <select 
+                  aria-label="מאשר שירות (כותרת)"
                   value={headerServiceApprover || ''}
                   onChange={(e) => onHeaderServiceApproverChange(e.target.value)}
                   className={`w-full p-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-sm focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-gray-800 transition-all outline-none ${fieldToneClass(hm('serviceApprover'))}`}
@@ -158,6 +162,7 @@ export default function CheckoutHeader({
               )}
               <FieldMessageBelow messages={hm('serviceApprover')} />
             </div>
+            )}
 
             <div className="md:col-span-2" data-validation-field="buyer">
               <FieldLabelRow messages={hm('buyer')}>

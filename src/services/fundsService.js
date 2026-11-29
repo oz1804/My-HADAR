@@ -1,5 +1,10 @@
 import data from '../data/data.json';
 import { readStore, writeStore, respond } from './storage';
+import { switchable } from './apiConfig';
+import { api } from './apiClient';
+import { ENDPOINTS } from './endpoints';
+
+const E = ENDPOINTS.funds;
 
 // ==========================================
 // בדיקת תקציב ושריון מדומים (מקביל ל-Funds Check / Reserve של Budgetary Control ב-EBS)
@@ -106,11 +111,11 @@ export const fundsFailureMessage = (acc) => acc.noBudget
   : `אין מספיק תקציב בפרויקט ${acc.project}, משימה ${acc.task}: נדרש ₪${acc.requiredAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}, זמין ₪${Math.max(acc.availableAmount, 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`;
 
 // בדיקת תקציב בלבד - לא משריינת. excludeRequisitionId: דרישה קיימת שהשריון שלה לא נספר נגדה
-export const checkFunds = (lines, { excludeRequisitionId = null } = {}) =>
+const mockCheckFunds = (lines, { excludeRequisitionId = null } = {}) =>
   respond(runCheck(lines, excludeRequisitionId));
 
 // שריון תקציב לדרישה (בעת שליחה לאישור). נכשל אם אין מספיק תקציב באחד הסעיפים
-export const reserveFunds = (requisition, userId) => {
+const mockReserveFunds = (requisition, userId) => {
   const check = runCheck(requisition.lines, requisition.id);
   if (!check.ok) return respond({ ok: false, check });
   const now = new Date().toISOString();
@@ -138,7 +143,7 @@ export const reserveFunds = (requisition, userId) => {
 };
 
 // שחרור שריון: כל הדרישה, או רק שורות מסוימות (lineIds)
-export const releaseFunds = (requisitionId, { userId = null, reason = '', lineIds = null } = {}) => {
+const mockReleaseFunds = (requisitionId, { userId = null, reason = '', lineIds = null } = {}) => {
   const now = new Date().toISOString();
   let released = 0;
   const ledger = readLedger().map(e => {
@@ -152,9 +157,23 @@ export const releaseFunds = (requisitionId, { userId = null, reason = '', lineId
 };
 
 // הסכום המשוריין כרגע לדרישה
-export const getReservedAmount = (requisitionId) =>
+const mockGetReservedAmount = (requisitionId) =>
   respond(round2(readLedger().filter(e => e.status === 'RESERVED' && String(e.requisitionId) === String(requisitionId)).reduce((s, e) => s + e.amount, 0)));
 
 // למסך הניהול: יתרות לכל סעיף + יומן השריונים
-export const getBalances = () => respond(balanceRows(readLedger(), null));
-export const getLedger = () => respond(readLedger());
+const mockGetBalances = () => respond(balanceRows(readLedger(), null));
+const mockGetLedger = () => respond(readLedger());
+
+// ==========================================
+// המתג: נתוני דמו או API (apiConfig.js). מי שמבצע את הפעולה נלקח בשרת מה-session
+// ==========================================
+export const checkFunds = switchable('funds', mockCheckFunds,
+  (lines, { excludeRequisitionId = null } = {}) => api.post(E.check, { lines, excludeRequisitionId }));
+export const reserveFunds = switchable('funds', mockReserveFunds,
+  (requisition) => api.post(E.reservations, { requisition }));
+export const releaseFunds = switchable('funds', mockReleaseFunds,
+  (requisitionId, { reason = '', lineIds = null } = {}) => api.post(E.release(requisitionId), { reason, lineIds }));
+export const getReservedAmount = switchable('funds', mockGetReservedAmount,
+  (requisitionId) => api.get(E.reservation(requisitionId)));
+export const getBalances = switchable('funds', mockGetBalances, () => api.get(E.balances));
+export const getLedger = switchable('funds', mockGetLedger, () => api.get(E.ledger));

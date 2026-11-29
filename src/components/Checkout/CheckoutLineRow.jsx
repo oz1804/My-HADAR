@@ -81,6 +81,13 @@ export default function CheckoutLineRow({
           <div className="flex flex-col">
             <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 font-mono mb-0.5">
               <span>מק"ט: {line.sku || 'ללא מק"ט'}</span>
+              {/* יעד הדרישה של השורה (ושירות - שתמיד בהוצאה) */}
+              <span
+                data-testid="line-destination"
+                className={`font-sans text-[10px] font-bold px-2 py-0.5 rounded-md ${line.destinationType === 'Inventory' ? 'bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300' : 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'}`}
+              >
+                {line.lineType === 'שירות' ? 'שירות · ' : ''}{line.destinationType === 'Inventory' ? 'מלאי' : 'הוצאה'}
+              </span>
               {showBudgetFlag && (
                 <span className="font-sans text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">{hasBudgetBlocking ? 'סעיף תקציבי לא תקין' : 'יש לתקן את השורה'}</span>
               )}
@@ -426,23 +433,26 @@ export default function CheckoutLineRow({
                 <FieldMessageBelow messages={lm('requester')} />
               </div>
 
-              {/* --- שדה מאשר שירות --- */}
+              {/* --- שדה מאשר שירות: רק בשורת שירות, ושם הוא חובה --- */}
+              {line.lineType === 'שירות' && (
               <div className="flex flex-col gap-1 lg:col-span-1" data-validation-field="serviceApprover">
                 <FieldLabelRow messages={lm('serviceApprover')}>
-                  <label className="text-[11px] font-semibold text-gray-500">מאשר שירות</label>
+                  <label className="text-[11px] font-semibold text-gray-500">מאשר שירות <span className="text-red-500">*</span></label>
                 </FieldLabelRow>
                 <select 
+                  aria-label="מאשר שירות"
                   value={line.serviceApprover || ''}
                   onChange={(e) => onLineFieldChange(line.id, 'serviceApprover', e.target.value)}
                   className={`p-1.5 w-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${fieldToneClass(lm('serviceApprover'))}`}
                 >
-                  <option value="">לא הוגדר</option>
+                  <option value="">בחר מאשר שירות...</option>
                   {data.users?.map(u => (
                     <option key={u.id} value={u.id}>{u.firstName} {u.lastName}</option>
                   ))}
                 </select>
                 <FieldMessageBelow messages={lm('serviceApprover')} />
               </div>
+              )}
 
               <div className="flex flex-col gap-1 lg:col-span-1" data-validation-field="buyer">
                 <FieldLabelRow messages={lm('buyer')}>

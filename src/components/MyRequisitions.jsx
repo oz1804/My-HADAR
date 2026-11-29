@@ -6,6 +6,12 @@ import RequisitionDetails from './Requisitions/RequisitionDetails';
 import RequisitionActionModals from './Requisitions/RequisitionActionModals';
 import { getDocsForRequisition } from '../utils/purchaseOrders';
 import { PoDocChip } from './PurchaseOrders/PoLinks';
+import Pagination from './common/Pagination';
+import RequisitionFilters from './Requisitions/RequisitionFilters';
+import { EMPTY_FILTERS, indexRequisition, matchesSearch, matchesFilters, activeFilterChips } from '../utils/requisitionSearch';
+
+// מעל 25 דרישות - חלוקה לעמודים
+const PAGE_SIZE = 25;
 
 // סדר כפתורי הפעולה בשורה של הטבלה
 const ROW_ACTIONS = ['edit', 'copy', 'cancel', 'delete'];
@@ -73,6 +79,9 @@ export default function MyRequisitions({
 }) {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  const [pageState, setPageState] = useState({ key: '', page: 1 });
   const setSelectedId = (id) => onSelect(id);
 
   // מעבר בין הרשימה למסך פרטים - גלילה לראש העמוד
@@ -83,27 +92,42 @@ export default function MyRequisitions({
   const editingReq = requisitions.find(r => r.id === editingRequisitionId) || null;
   const selectedReq = selectedId ? requisitions.find(r => r.id === selectedId) || null : null;
 
+  // אינדקס חיפוש לכל דרישה (מספרי הזמנות, שמות מזמינים וספקים, מק"טים)
+  const indexed = useMemo(() => requisitions.map(indexRequisition), [requisitions]);
+
+  // חיפוש חופשי + סינון לפי שדות (לפני סינון הסטטוס, כדי שהמונים בשבבים יתאימו לחיפוש)
+  const matched = useMemo(
+    () => indexed.filter(ix => matchesSearch(ix, search) && matchesFilters(ix, filters)).map(ix => ix.req),
+    [indexed, search, filters]
+  );
+
   // ספירה לכל סטטוס (לשבבי הסינון)
   const counts = useMemo(() => {
-    const c = { ALL: requisitions.length };
+    const c = { ALL: matched.length };
     STATUS_ORDER.forEach(s => { c[s] = 0; });
-    requisitions.forEach(r => { c[r.status] = (c[r.status] || 0) + 1; });
+    matched.forEach(r => { c[r.status] = (c[r.status] || 0) + 1; });
     return c;
-  }, [requisitions]);
+  }, [matched]);
 
-  // סינון לפי סטטוס וחיפוש חופשי (מספר / תיאור / תיאור פריט)
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return requisitions.filter(r => {
-      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        String(r.requisitionNumber).includes(q) ||
-        (r.description || '').toLowerCase().includes(q) ||
-        (r.lines || []).some(l => (l.itemDescription || '').toLowerCase().includes(q) || String(l.sku || '').toLowerCase().includes(q))
-      );
-    });
-  }, [requisitions, statusFilter, search]);
+  const filtered = useMemo(
+    () => (statusFilter === 'ALL' ? matched : matched.filter(r => r.status === statusFilter)),
+    [matched, statusFilter]
+  );
+
+  const chips = activeFilterChips(filters);
+  const isFiltering = statusFilter !== 'ALL' || search.trim() !== '' || chips.length > 0;
+  const clearAll = () => { setStatusFilter('ALL'); setSearch(''); setFilters(EMPTY_FILTERS); };
+
+  // עמודים: העמוד נשמר יחד עם החיפוש והסינון שהוא שייך להם - שינוי בהם מחזיר לעמוד הראשון
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const filterKey = JSON.stringify([search, filters, statusFilter]);
+  const page = pageState.key === filterKey ? Math.min(pageState.page, totalPages) : 1;
+  const setPage = (p) => setPageState({ key: filterKey, page: p });
+  const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const goToPage = (p) => {
+    setPage(p);
+    document.getElementById('my-requisitions-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   // ==========================================
   // ניתוב פעולות - כולל טיפול בהתנגשות עם הסל
@@ -219,45 +243,82 @@ export default function MyRequisitions({
         </div>
       ) : (
         <>
-          {/* --- סרגל סינון --- */}
-          <div className="flex flex-col lg:flex-row lg:items-center gap-4 mb-5">
-            <div className="flex gap-2 overflow-x-auto pb-1 -mb-1 custom-scrollbar lg:flex-wrap lg:overflow-visible">
-              {['ALL', ...STATUS_ORDER].map(s => {
-                const isActive = statusFilter === s;
-                const count = counts[s] || 0;
-                const label = s === 'ALL' ? 'הכל' : STATUS_META[s].label;
-                const activeClass = s === 'ALL' ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900' : STATUS_META[s].chipActive;
-                return (
-                  <button
-                    key={s}
-                    onClick={() => setStatusFilter(s)}
-                    disabled={count === 0 && s !== 'ALL'}
-                    className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${isActive ? `${activeClass} shadow-sm` : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700/60 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-                  >
-                    {s !== 'ALL' && !isActive && <span className={`w-1.5 h-1.5 rounded-full ${STATUS_META[s].dot}`}></span>}
-                    {label}
-                    <span className={`text-xs ${isActive ? 'opacity-80' : 'text-gray-400 dark:text-gray-500'}`}>{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="relative lg:ms-auto lg:w-72 shrink-0">
+          {/* --- חיפוש חופשי וכפתור הסינון --- */}
+          <div id="my-requisitions-list" className="flex gap-2 mb-4 scroll-mt-28">
+            <div className="relative flex-1 min-w-0">
               <Icon name="search" className="w-4 h-4 absolute top-1/2 -translate-y-1/2 start-3 text-gray-400 pointer-events-none" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="חיפוש לפי מספר, תיאור או פריט"
+                aria-label="חיפוש דרישות"
+                placeholder='חיפוש חופשי: מספר דרישה, הזמנה, מזמין, תיאור, ספק או מק"ט'
                 className="w-full ps-9 pe-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-sm focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-gray-800 transition-all outline-none"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => setShowFilters(v => !v)}
+              aria-expanded={showFilters}
+              aria-controls="requisition-filters"
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors cursor-pointer shrink-0 ${showFilters || chips.length > 0 ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50'}`}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z" /></svg>
+              סינון
+              {chips.length > 0 && <span className="min-w-5 h-5 px-1 rounded-full bg-blue-600 text-white text-[11px] flex items-center justify-center">{chips.length}</span>}
+            </button>
           </div>
+
+          {showFilters && (
+            <RequisitionFilters filters={filters} onChange={setFilters} onClear={() => setFilters(EMPTY_FILTERS)} resultCount={matched.length} />
+          )}
+
+          {/* --- שבבי סטטוס --- */}
+          <div className="flex gap-2 overflow-x-auto pb-1 -mb-1 custom-scrollbar lg:flex-wrap lg:overflow-visible mb-4">
+            {['ALL', ...STATUS_ORDER].map(s => {
+              const isActive = statusFilter === s;
+              const count = counts[s] || 0;
+              const label = s === 'ALL' ? 'הכל' : STATUS_META[s].label;
+              const activeClass = s === 'ALL' ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900' : STATUS_META[s].chipActive;
+              return (
+                <button
+                  key={s}
+                  onClick={() => setStatusFilter(s)}
+                  disabled={count === 0 && s !== 'ALL' && !isActive}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${isActive ? `${activeClass} shadow-sm` : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700/60 dark:text-gray-300 dark:hover:bg-gray-700'}`}
+                >
+                  {s !== 'ALL' && !isActive && <span className={`w-1.5 h-1.5 rounded-full ${STATUS_META[s].dot}`}></span>}
+                  {label}
+                  <span className={`text-xs ${isActive ? 'opacity-80' : 'text-gray-400 dark:text-gray-500'}`}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* --- סינונים פעילים --- */}
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 mb-4" aria-label="סינונים פעילים">
+              {chips.map(c => (
+                <span key={c.keys[0]} className="inline-flex items-center gap-1.5 ps-3 pe-1.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200 text-xs font-bold border border-blue-100 dark:border-blue-800/60">
+                  {c.label}
+                  <button
+                    type="button"
+                    onClick={() => setFilters(f => ({ ...f, ...Object.fromEntries(c.keys.map(k => [k, EMPTY_FILTERS[k]])) }))}
+                    aria-label={`הסר סינון: ${c.label}`}
+                    className="p-0.5 rounded-full hover:bg-blue-100 dark:hover:bg-blue-800/60 cursor-pointer"
+                  >
+                    <Icon name="x" className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  </button>
+                </span>
+              ))}
+              <button type="button" onClick={() => setFilters(EMPTY_FILTERS)} className="text-xs font-bold text-gray-500 dark:text-gray-400 hover:text-blue-600 hover:underline cursor-pointer">נקה הכל</button>
+            </div>
+          )}
 
           {filtered.length === 0 ? (
             <div className="text-center py-12 text-gray-500 dark:text-gray-400 bg-gray-50/50 dark:bg-gray-900/30 rounded-2xl border border-dashed border-gray-200 dark:border-gray-700">
-              <p className="font-bold">לא נמצאו דרישות התואמות לסינון.</p>
-              <button onClick={() => { setStatusFilter('ALL'); setSearch(''); }} className="mt-2 text-sm font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">נקה סינון</button>
+              <p className="font-bold">לא נמצאו דרישות התואמות לחיפוש ולסינון.</p>
+              {isFiltering && <button onClick={clearAll} className="mt-2 text-sm font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">נקה חיפוש וסינון</button>}
             </div>
           ) : (
             <>
@@ -277,7 +338,7 @@ export default function MyRequisitions({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                    {filtered.map(req => {
+                    {paged.map(req => {
                       const isEditing = req.id === editingRequisitionId && cartCount > 0;
                       return (
                         <tr
@@ -316,7 +377,7 @@ export default function MyRequisitions({
 
               {/* --- כרטיסיות (מובייל) --- */}
               <div className="md:hidden space-y-3">
-                {filtered.map(req => {
+                {paged.map(req => {
                   const isEditing = req.id === editingRequisitionId && cartCount > 0;
                   return (
                     <div
@@ -350,6 +411,8 @@ export default function MyRequisitions({
                   );
                 })}
               </div>
+
+              <Pagination page={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={goToPage} unit="דרישות" />
             </>
           )}
         </>

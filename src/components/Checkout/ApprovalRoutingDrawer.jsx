@@ -88,6 +88,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
   const [funds, setFunds] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const validationRules = useValidationRules();
 
   // הגדרות הסבב ובדיקת התקציב - דרך שכבת השירותים
@@ -100,6 +101,9 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
       // ממונה הכספים מהפרויקט (Primary Planner) - נכנס לרשימה שהמבקש יכול לסדר ולהסיר
       const suggested = suggestKeyMemberSteps({ lines, headerOrg, requesterId: currentUser.id, config: cfg });
       setManualSteps(prev => mergeKeyMembers(prev, suggested, requiredStepGroups(cfg), cfg));
+    }, (err) => {
+      // שגיאה מה-API: הסבב לא נטען, ולכן אי אפשר לשלוח. ההודעה מוצגת במגירה
+      if (!cancelled) setLoadError(err?.message || 'לא ניתן לטעון את סבב המאשרים.');
     });
     return () => { cancelled = true; };
     // המגירה נטענת פעם אחת לכל פתיחה; שינוי בשורות מגיע עם מגירה חדשה
@@ -217,7 +221,9 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
         <div className="flex-1 overflow-y-auto p-6 scrollbar-thin space-y-6">
 
           {/* --- בדיקת תקציב --- */}
-          {!funds ? (
+          {loadError ? (
+            <ErrorBox title="לא ניתן לבדוק תקציב ולטעון את סבב המאשרים" messages={[loadError]} />
+          ) : !funds ? (
             <div className="flex items-center gap-2 p-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-gray-100 dark:border-gray-700 text-xs font-bold text-gray-500 dark:text-gray-400">
               <span className="w-3.5 h-3.5 border-2 border-gray-300 border-t-blue-500 rounded-full animate-spin"></span>
               בודק תקציב...

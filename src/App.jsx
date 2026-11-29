@@ -23,6 +23,7 @@ import AdminConsole from './components/Admin/AdminConsole';
 import ProjectCheck from './components/Tools/ProjectCheck';
 import ItemStatusCheck from './components/Tools/ItemStatusCheck';
 import { getUserRoles, hasRole, ADMIN_ROLE } from './services/umxService';
+import { API_ERROR_EVENT } from './services/apiClient';
 
 function App() {
   // סטייטים של תצוגה בלבד
@@ -32,13 +33,24 @@ function App() {
   const [viewPayload, setViewPayload] = useState(null);
   const [isNonCatalogOpen, setIsNonCatalogOpen] = useState(false);
   const [showOrgPrompt, setShowOrgPrompt] = useState(false);
-  const [toast, setToast] = useState({ show: false, message: '' });
+  const [toast, setToast] = useState({ show: false, message: '', tone: 'success' });
   const [userRoles, setUserRoles] = useState([]); // תפקידי ה-UMX של המשתמש המחובר
 
-  const showToast = (message) => {
-    setToast({ show: true, message });
-    setTimeout(() => setToast({ show: false, message: '' }), 3000);
+  // tone: 'success' (ברירת מחדל) או 'error' - אייקון אדום, ומוצגת קצת יותר זמן
+  const showToast = (message, tone = 'success') => {
+    setToast({ show: true, message, tone });
+    setTimeout(() => setToast(t => ({ ...t, show: false })), tone === 'error' ? 5000 : 3000);
   };
+
+  // שגיאה בקריאה ל-API (כשהשירות עובד מול Next.js) - הודעה קופצת עם המלל שהשרת החזיר
+  useEffect(() => {
+    const onApiError = (e) => { if (e.detail?.message) showToast(e.detail.message, 'error'); };
+    // שגיאת API שכבר הוצגה למשתמש ולא טופלה במסך - לא נרשמת שוב כשגיאה לא מטופלת
+    const onUnhandled = (e) => { if (e.reason?.name === 'ApiError') e.preventDefault(); };
+    window.addEventListener(API_ERROR_EVENT, onApiError);
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => { window.removeEventListener(API_ERROR_EVENT, onApiError); window.removeEventListener('unhandledrejection', onUnhandled); };
+  }, []);
 
   const handleNavigate = (view, payload = null) => {
     setCurrentView(view);
@@ -296,11 +308,19 @@ function App() {
       <div 
         className={`fixed bottom-6 left-6 z-[200] bg-gray-900 dark:bg-gray-800 text-white px-5 py-3.5 rounded-2xl shadow-2xl flex items-center gap-3 border border-gray-700 transition-all duration-300 transform ${toast.show ? 'translate-y-0 opacity-100' : 'translate-y-10 opacity-0 pointer-events-none'}`}
       >
-        <div className="bg-emerald-500/20 text-emerald-400 p-1.5 rounded-xl">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor" className="w-5 h-5">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-          </svg>
-        </div>
+        {toast.tone === 'error' ? (
+          <div className="bg-rose-500/20 text-rose-400 p-1.5 rounded-xl">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor" className="w-5 h-5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m0 3.75h.008" />
+            </svg>
+          </div>
+        ) : (
+          <div className="bg-emerald-500/20 text-emerald-400 p-1.5 rounded-xl">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor" className="w-5 h-5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+            </svg>
+          </div>
+        )}
         <span className="font-bold text-sm">{toast.message}</span>
       </div>
 

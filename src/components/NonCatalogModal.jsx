@@ -5,6 +5,7 @@ import { nonCatalogContext } from '../utils/validationScreens';
 import { useValidationRules } from '../hooks/validationRulesContext';
 import { FieldLabelRow, FieldMessageBelow } from './Validation/FieldMessage';
 import { fieldToneClass, focusFirstBlocking } from './Validation/fieldTone';
+import { effectiveServiceApprover } from '../utils/lineDefaults';
 
 export default function NonCatalogModal({ 
   isOpen, 
@@ -38,7 +39,9 @@ export default function NonCatalogModal({
   const [currency, setCurrency] = useState('ILS');
   const [exchangeDate, setExchangeDate] = useState('');
   const [rate, setRate] = useState(1);
-  const [serviceApprover, setServiceApprover] = useState('');
+  // מאשר השירות: מה שהמשתמש בחר; בשורת שירות בלי בחירה - המזמין
+  const [approverChoice, setApproverChoice] = useState(null);
+  const serviceApprover = effectiveServiceApprover({ choice: approverChoice, lineType, requester });
   const [buyer, setBuyer] = useState('');
   
   // תוספת שדות ארגון מלאי ומחסן
@@ -115,7 +118,7 @@ export default function NonCatalogModal({
       setCurrency('ILS');
       setExchangeDate('');
       setRate(1);
-      setServiceApprover('');
+      setApproverChoice(null);
       setBuyer('');
       setIsFavorite(false); // איפוס מצב הלב
       setErrorMessage(''); 
@@ -302,7 +305,7 @@ export default function NonCatalogModal({
               <FieldLabelRow messages={nm('requester')}>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">מזמין</label>
               </FieldLabelRow>
-              <select value={requester} onChange={(e) => setRequester(e.target.value)} className={`w-full p-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-sm focus:ring-2 focus:ring-blue-500 transition-all outline-none ${fieldToneClass(nm('requester'))}`}>
+              <select aria-label="מזמין" value={requester} onChange={(e) => setRequester(e.target.value)} className={`w-full p-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-sm focus:ring-2 focus:ring-blue-500 transition-all outline-none ${fieldToneClass(nm('requester'))}`}>
                 {data.users?.map(u => (
                   <option key={u.id} value={u.id}>{u.firstName} {u.lastName}</option>
                 ))}
@@ -468,13 +471,16 @@ export default function NonCatalogModal({
               </div>
             </div>
 
+{/* מאשר שירות: רק כשהפריט הוא שירות, ושם הוא חובה */}
+            {lineType === 'שירות' && (
             <div data-validation-field="serviceApprover">
               <FieldLabelRow messages={nm('serviceApprover')}>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">מאשר שירות {lineType === 'שירות' && <span className="text-red-500">*</span>}</label>
               </FieldLabelRow>
               <select 
+                aria-label="מאשר שירות"
                 value={serviceApprover} 
-                onChange={(e) => { setServiceApprover(e.target.value); clearError('serviceApprover'); }} 
+                onChange={(e) => { setApproverChoice(e.target.value); clearError('serviceApprover'); }} 
                 className={`w-full p-2.5 border rounded-xl text-sm transition-all outline-none border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/50 focus:ring-2 focus:ring-blue-500 ${fieldToneClass(nm('serviceApprover'))}`}
               >
                 <option value="">בחר מאשר שירות...</option>
@@ -484,6 +490,7 @@ export default function NonCatalogModal({
               </select>
               <FieldMessageBelow messages={nm('serviceApprover')} />
             </div>
+            )}
             <div data-validation-field="buyer">
               <FieldLabelRow messages={nm('buyer')}>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">קניין מומלץ</label>

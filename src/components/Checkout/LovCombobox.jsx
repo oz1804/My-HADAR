@@ -27,6 +27,7 @@ export default function LovCombobox({
   getMeta,               // עמודה שלישית ברשימה (למשל תאריך הסיום של הפרויקט / המשימה)
   metaLabel = '',        // תיאור העמודה השלישית (לטולטיפ)
   columns,               // כותרות העמודות ברשימה, כשיש עמודה שלישית: [קוד, שם, נוסף]
+  getBadge,              // (item) => string | null - תגית מודגשת ליד השם (למשל "בכל הארגונים")
   prefer,                // (item) => boolean - עדיפות כשכמה ערכים עם אותו קוד (למשל משימה של הפרויקט שנבחר)
   onCommit,              // ({ value, text }) => void
   placeholder = '',
@@ -130,6 +131,14 @@ export default function LovCombobox({
     : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800';
   const activeId = isOpen && options[highlight] ? `${listId}-opt-${options[highlight].id}` : undefined;
   const withMeta = typeof getMeta === 'function';
+  const badgeOf = (item) => (typeof getBadge === 'function' ? getBadge(item) : null);
+  const anyBadge = typeof getBadge === 'function' && options.some(badgeOf);
+  const badgeEl = (badge) => (
+    <span data-lov-badge className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-px text-[10px] font-bold whitespace-nowrap bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+      <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor" className="w-2.5 h-2.5"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>
+      {badge}
+    </span>
+  );
 
   return (
     <div className="relative w-full">
@@ -189,7 +198,10 @@ export default function LovCombobox({
           ) : (
             options.map((item, idx) => {
               const isSelected = selectedItem && item.id === selectedItem.id;
-              const rowClass = `${sz.option} cursor-pointer ${idx === highlight ? 'bg-blue-50 dark:bg-blue-900/30' : ''} ${isSelected ? 'font-bold' : ''}`;
+              const badge = badgeOf(item);
+              // ערך עם תגית מודגש בפס בצד; כשיש תגיות ברשימה, גם לשאר הערכים פס שקוף כדי שהעמודות יתיישרו
+              const markClass = anyBadge ? `border-s-2 ${badge ? 'border-emerald-500' : 'border-transparent'}` : '';
+              const rowClass = `${sz.option} cursor-pointer ${markClass} ${idx === highlight ? 'bg-blue-50 dark:bg-blue-900/30' : ''} ${isSelected ? 'font-bold' : ''}`;
               if (withMeta) {
                 const meta = getMeta(item);
                 return (
@@ -203,7 +215,10 @@ export default function LovCombobox({
                     className={`col-span-3 grid grid-cols-subgrid gap-x-3 items-baseline ${rowClass}`}
                   >
                     <span className="font-mono font-bold text-gray-900 dark:text-white whitespace-nowrap"><bdi dir="ltr">{getCode(item)}</bdi></span>
-                    <span className="text-gray-600 dark:text-gray-300 line-clamp-2">{getName(item)}</span>
+                    <span className="flex items-baseline gap-1.5 min-w-0">
+                      <span className="text-gray-600 dark:text-gray-300 line-clamp-2">{getName(item)}</span>
+                      {badge && badgeEl(badge)}
+                    </span>
                     <span dir="ltr" className="text-end text-gray-500 dark:text-gray-400 whitespace-nowrap tabular-nums" title={meta && metaLabel ? `${metaLabel}: ${meta}` : undefined}>{meta || 'ללא'}</span>
                   </li>
                 );
@@ -222,6 +237,7 @@ export default function LovCombobox({
                   {getName(item) && getName(item) !== getCode(item) && (
                     <span className="text-gray-500 dark:text-gray-400 truncate">{getName(item)}</span>
                   )}
+                  {badge && badgeEl(badge)}
                 </li>
               );
             })

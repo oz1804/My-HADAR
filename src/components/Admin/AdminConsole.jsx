@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import data from '../../data/data.json';
 import { getApprovalConfig } from '../../services/approvalConfigService';
+import { isLive } from '../../services/apiConfig';
 import { getBalances, getLedger } from '../../services/fundsService';
 import { isEffective } from '../../services/storage';
 import { ATTRIBUTES, OPERATORS, VOTING_METHODS, KEY_MEMBER_ACTION, PROJECT_ROLES, groupRoleLabel, getRoleMemberIds, userDisplayName } from '../../utils/approvalEngine';
@@ -99,7 +100,7 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
       <div className="flex items-start gap-2 p-3 mb-5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 text-xs font-semibold text-amber-800 dark:text-amber-200">
         <Icon name="warning" className="w-4 h-4 shrink-0" />
         {tab === 'validations'
-          ? 'הוולידציות נשמרות בשלב זה בדפדפן. בחיבור ל-EBS הן יישמרו בטבלת Custom דרך ה-API.'
+          ? (isLive('validation') ? 'הוולידציות נשמרות בשרת דרך ה-API.' : 'הוולידציות נשמרות בשלב זה בדפדפן. בחיבור ל-EBS הן יישמרו בטבלת Custom דרך ה-API.')
           : 'חוקי הסבב, הקבוצות והשיוכים לקריאה בלבד ונטענים מ-data.json. עריכתם תתאפשר בשלב מסכי הניהול.'}
       </div>
 

@@ -1,6 +1,11 @@
 import data from '../data/data.json';
 import { respond, todayIso } from './storage';
 import { getBalances } from './fundsService';
+import { switchable } from './apiConfig';
+import { api } from './apiClient';
+import { ENDPOINTS } from './endpoints';
+
+const E = ENDPOINTS.projectCheck;
 
 // ==========================================
 // בדיקת פרויקט: תוקף הפרויקט והמשימות, ארגוני המלאי, סוגי ההוצאה המותרים, ה-Primary Planner ויתרת התקציב
@@ -16,20 +21,30 @@ export const validityStatus = (row, day = todayIso()) => {
   return 'ACTIVE';
 };
 
-const projectSummary = (p) => ({
+const orgsOf = (p) => (data.inventoryOrganizations || [])
+  .filter(o => (p.inventoryOrgIds || []).map(Number).includes(Number(o.id)))
+  .map(({ id, code, name }) => ({ id, code, name }));
+
+const projectSummary = (p, orgId = null) => ({
   id: p.id, projectCode: p.projectCode, projectName: p.projectName,
-  startDate: p.startDate || null, endDate: p.endDate || null, status: validityStatus(p)
+  startDate: p.startDate || null, endDate: p.endDate || null, status: validityStatus(p),
+  orgs: orgsOf(p),
+  inOrg: orgId != null && (p.inventoryOrgIds || []).map(Number).includes(Number(orgId))
 });
 
-export const searchProjects = (query = '') => {
+// חיפוש פרויקטים לפי מספר או שם. orgId = ארגון המלאי של המשתמש:
+// הפרויקטים שמוגדרים בו ראשונים (inOrg), ובלי טקסט חיפוש - רק הם (ההצעות למשתמש)
+const mockSearchProjects = (query = '', { orgId = null, limit = null } = {}) => {
   const q = norm(query);
-  const list = (data.projects || [])
+  let list = (data.projects || [])
     .filter(p => !q || norm(p.projectCode).includes(q) || norm(p.projectName).includes(q))
-    .map(projectSummary);
-  return respond(list);
+    .map(p => projectSummary(p, orgId));
+  if (!q && orgId != null) list = list.filter(p => p.inOrg);
+  list.sort((a, b) => (b.inOrg - a.inOrg) || (norm(a.projectCode) === q ? -1 : norm(b.projectCode) === q ? 1 : 0) || String(a.projectCode).localeCompare(String(b.projectCode)));
+  return respond(limit ? list.slice(0, limit) : list);
 };
 
-export const getProjectCheck = async (projectId) => {
+const mockGetProjectCheck = async (projectId) => {
   const p = (data.projects || []).find(x => String(x.id) === String(projectId));
   if (!p) return null;
   const balances = await getBalances();
@@ -59,3 +74,10 @@ export const getProjectCheck = async (projectId) => {
     } : null
   });
 };
+
+// ==========================================
+// המתג: נתוני דמו או API (apiConfig.js)
+// ==========================================
+export const searchProjects = switchable('projectCheck', mockSearchProjects,
+  (query = '', { orgId = null, limit = null } = {}) => api.get(E.search, { query: { q: String(query).trim(), orgId, limit } }));
+export const getProjectCheck = switchable('projectCheck', mockGetProjectCheck, (projectId) => api.get(E.check(projectId)));

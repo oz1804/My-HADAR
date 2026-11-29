@@ -7,6 +7,7 @@ import { quickAddContext } from '../../utils/validationScreens';
 import { useValidationRules } from '../../hooks/validationRulesContext';
 import { FieldLabelRow, FieldMessageBelow, FieldMessageSide } from '../Validation/FieldMessage';
 import { fieldToneClass, focusFirstBlocking } from '../Validation/fieldTone';
+import { effectiveServiceApprover } from '../../utils/lineDefaults';
 
 export default function QuickAddForm({
   onAddNewLine,
@@ -58,8 +59,17 @@ export default function QuickAddForm({
   const [quickQuality, setQuickQuality] = useState('');
   
   const [quickBuyer, setQuickBuyer] = useState(headerBuyer !== 'mixed' ? headerBuyer : '');
-  const [quickRequester, setQuickRequester] = useState(headerRequester !== 'mixed' ? headerRequester : '');
-  const [quickApprover, setQuickApprover] = useState(headerServiceApprover !== 'mixed' && headerServiceApprover ? headerServiceApprover : (currentUser?.id || ''));
+  // המזמין: המזמין של הדרישה, ובדרישה חדשה (או מזמינים שונים) - המשתמש עצמו
+  const defaultRequester = headerRequester && headerRequester !== 'mixed' ? headerRequester : (currentUser?.id || '');
+  const [quickRequester, setQuickRequester] = useState(defaultRequester);
+  // מאשר השירות: מה שהמשתמש בחר; אחרת מאשר השירות של הדרישה, ובשורת שירות - המזמין
+  const [quickApproverChoice, setQuickApproverChoice] = useState(null);
+  const quickApprover = effectiveServiceApprover({
+    choice: quickApproverChoice,
+    fallback: headerServiceApprover !== 'mixed' ? headerServiceApprover : '',
+    lineType: quickLineType,
+    requester: quickRequester
+  });
 
   const [quickBuyerNotes, setQuickBuyerNotes] = useState(buyerNotes);
   const [quickJustification, setQuickJustification] = useState(justification);
@@ -94,8 +104,7 @@ export default function QuickAddForm({
   useEffect(() => { setQuickJustification(justification); }, [justification]);
   useEffect(() => { setQuickOrg(headerOrg !== 'mixed' ? headerOrg : ''); }, [headerOrg]);
   useEffect(() => { setQuickBuyer(headerBuyer !== 'mixed' ? headerBuyer : ''); }, [headerBuyer]);
-  useEffect(() => { setQuickRequester(headerRequester !== 'mixed' ? headerRequester : ''); }, [headerRequester]);
-  useEffect(() => { setQuickApprover(headerServiceApprover !== 'mixed' && headerServiceApprover ? headerServiceApprover : (currentUser?.id || '')); }, [headerServiceApprover, currentUser]);
+  useEffect(() => { setQuickRequester(headerRequester && headerRequester !== 'mixed' ? headerRequester : (currentUser?.id || '')); }, [headerRequester, currentUser]);
 
   // לוגיקה אוטומטית לנעילת יעד דרישה כשנבחר "שירות"
   useEffect(() => {
@@ -307,6 +316,7 @@ export default function QuickAddForm({
     setQuickDesc('');
     setQuickPrice('');
     setQuickLineType('טובין');
+    setQuickApproverChoice(null);
     setQuickSubInv('');
     setAttempted(false);
     if (hasLines && onClose) onClose();
@@ -356,7 +366,7 @@ export default function QuickAddForm({
           </FieldLabelRow>
           <select 
             value={quickLineType} 
-            onChange={(e) => { setQuickLineType(e.target.value); if (e.target.value === 'שירות' && !quickApprover) setQuickApprover(currentUser?.id || ''); }} 
+            onChange={(e) => setQuickLineType(e.target.value)} 
             disabled={!!quickItem}
             className={`${quickInputClass} ${fieldToneClass(qm('lineType'))}`}
           >
@@ -543,22 +553,25 @@ export default function QuickAddForm({
           <FieldLabelRow messages={qm('requester')}>
             <label className={quickLabelClass}>מזמין</label>
           </FieldLabelRow>
-          <select value={quickRequester} onChange={(e) => setQuickRequester(e.target.value)} className={`${quickInputClass} ${fieldToneClass(qm('requester'))}`}>
+          <select aria-label="מזמין" value={quickRequester} onChange={(e) => setQuickRequester(e.target.value)} className={`${quickInputClass} ${fieldToneClass(qm('requester'))}`}>
             <option value="">לא הוגדר</option>
             {data.users?.map(u => <option key={u.id} value={u.id}>{u.firstName} {u.lastName}</option>)}
           </select>
           <FieldMessageBelow messages={qm('requester')} />
         </div>
+        {/* מאשר שירות: רק בשורת שירות (חובה) */}
+        {quickLineType === 'שירות' && (
         <div className="md:col-span-3" data-validation-field="serviceApprover">
           <FieldLabelRow messages={qm('serviceApprover')}>
             <label className={quickLabelClass}>מאשר שירות {quickLineType === 'שירות' && <span className="text-red-500">*</span>}</label>
           </FieldLabelRow>
-          <select value={quickApprover} onChange={(e) => { setQuickApprover(e.target.value); clearError('quickApprover'); }} className={`${quickInputClass} ${fieldToneClass(qm('serviceApprover'))}`}>
+          <select aria-label="מאשר שירות" value={quickApprover} onChange={(e) => { setQuickApproverChoice(e.target.value); clearError('quickApprover'); }} className={`${quickInputClass} ${fieldToneClass(qm('serviceApprover'))}`}>
             <option value="">לא הוגדר</option>
             {data.users?.map(u => <option key={u.id} value={u.id}>{u.firstName} {u.lastName}</option>)}
           </select>
           <FieldMessageBelow messages={qm('serviceApprover')} />
         </div>
+        )}
         <div className="md:col-span-3" data-validation-field="buyer">
           <FieldLabelRow messages={qm('buyer')}>
             <label className={quickLabelClass}>קניין מומלץ</label>

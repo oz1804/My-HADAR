@@ -7,10 +7,13 @@ import { bulkEditContext } from '../../utils/validationScreens';
 import { useValidationRules } from '../../hooks/validationRulesContext';
 import { FieldMessageBelow, FieldMessageSide } from '../Validation/FieldMessage';
 import { focusFirstBlocking } from '../Validation/fieldTone';
+import { effectiveDestination, isServiceLine } from '../../utils/lineDefaults';
+import { projectChoices, orgCode, joinHe, PROJECT_NOT_IN_ORG_RULE_ID } from '../../utils/projectOrgs';
 
 export default function BulkEditForm({
   selectedLineIds,
   selectedLinesData,
+  lineNumberOf = () => null,   // מספר השורה כפי שהוא מוצג בסל (להודעות)
   onApplyBulkEdit,
   onClose
 }) {
@@ -50,7 +53,12 @@ export default function BulkEditForm({
       exchangeDate: getCommon('exchangeDate'),
       supplier: getCommon('supplier'),
       qualityRequirement: getCommon('qualityRequirement'),
-      serviceApprover: getCommon('serviceApprover'),
+      // מאשר שירות: הערך המשותף לשורות השירות שנבחרו (שורות טובין לא נספרות)
+      serviceApprover: (() => {
+        const service = selectedLinesData.filter(l => l.lineType === 'שירות');
+        const first = String(service[0]?.serviceApprover ?? '');
+        return service.every(l => String(l.serviceApprover ?? '') === first) ? first : '__MIXED__';
+      })(),
       requester: getCommon('requester'), 
       buyer: getCommon('buyer'),
       buyerNotes: getCommon('buyerNotes'), 
@@ -109,18 +117,75 @@ export default function BulkEditForm({
   const allMessages = runScreen('BULK_EDIT', bulkEditContext({ distributions: bulkDists, lines: selectedLinesData, uom: commonUOM }), rules);
   const sectionMessages = messagesFor(visibleMessages(allMessages, attempted), 'distributions');
 
+  const selectedOrgs = [...new Set(selectedLinesData.map(l => l.inventoryOrg).filter(Boolean))];
+
+  // הרכב השורות שנבחרו, ויעד כל שורה אחרי העדכון (שורת שירות נשארת בהוצאה)
+  const serviceCount = selectedLinesData.filter(isServiceLine).length;
+  const expenseCount = selectedLinesData.filter(l => l.destinationType !== 'Inventory').length;
+  const inventoryCount = selectedLinesData.length - expenseCount;
+  const afterDest = selectedLinesData.map(l => effectiveDestination(l, bulkFields.destinationType));
+  const anyInventoryAfter = afterDest.includes('Inventory');
+  const anyExpenseAfter = afterDest.some(d => d !== 'Inventory');
+  const servicesStayExpense = bulkFields.destinationType === 'Inventory' && serviceCount > 0;
+
+  // ארגון המלאי של כל שורה אחרי העדכון: הארגון שנבחר בטופס, או הארגון הקיים של השורה
+  const bulkOrg = bulkFields.inventoryOrg && bulkFields.inventoryOrg !== '__MIXED__' ? bulkFields.inventoryOrg : null;
+  const effectiveOrgs = bulkOrg ? [bulkOrg] : selectedOrgs;
+  // אין פרויקט פעיל שמוגדר בכל ארגוני המלאי של השורות
+  const noCommonProject = effectiveOrgs.length > 1 && projectChoices(effectiveOrgs, { isInventory: anyInventoryAfter }).length === 0;
+
+  // הודעות הסעיף התקציבי של שורת חלוקה בטופס - נבדקת מול כל אחת מהשורות שנבחרו (ביעד ובארגון שיהיו להן אחרי העדכון).
+  // "פרויקט לא מוגדר בארגון המלאי" מרוכזת להודעה אחת לכל ארגון: ליד השדה בקצרה, ומתחת לשורת החלוקה בנוסח מלא
+  // עם מספרי השורות ודרך לפתור. מחזיר { fieldMessages, notices }
+  const budgetMessagesFor = (dist) => {
+    const out = [];
+    const notices = [];
+    const notInOrg = new Map();   // org -> { msg, lines }
+    selectedLinesData.forEach(line => {
+      const effLine = { ...line, destinationType: effectiveDestination(line, bulkFields.destinationType), inventoryOrg: bulkOrg ?? line.inventoryOrg };
+      getBudgetMessages(rules, effLine, dist).forEach(m => {
+        if (m.ruleId === PROJECT_NOT_IN_ORG_RULE_ID) {
+          const key = String(effLine.inventoryOrg);
+          if (!notInOrg.has(key)) notInOrg.set(key, { msg: m, lines: [] });
+          notInOrg.get(key).lines.push(line.id);
+          return;
+        }
+        if (!out.some(x => x.field === m.field && x.message === m.message)) out.push(m);
+      });
+    });
+    const project = (data.projects || []).find(p => String(p.id) === String(dist.projectId));
+    notInOrg.forEach(({ msg, lines }, org) => {
+      const nums = lines.map(lineNumberOf).filter(Boolean).sort((a, b) => a - b);
+      const which = nums.length === lines.length
+        ? (nums.length === 1 ? `שורה ${nums[0]}` : `שורות ${nums.join(', ')}`)
+        : (lines.length === 1 ? 'שורה אחת' : `${lines.length} שורות`);
+      out.push({ ...msg, key: `${msg.key}-${org}`, message: `לא מוגדר בארגון ${orgCode(org)} · ${which}` });
+      notices.push({
+        ...msg,
+        key: `${msg.key}-${org}`,
+        message: `הפרויקט ${project?.projectCode ?? ''} אינו מוגדר בארגון המלאי ${orgCode(org)} (${which}). ניתן לבחור בשדה "ארגון מלאי" ארגון שבו הפרויקט מוגדר, או להסיר את ${lines.length === 1 ? 'השורה' : 'השורות'} מהבחירה.`
+      });
+    });
+    if (noCommonProject) {
+      notices.push({
+        key: 'no-common-project', ruleId: null, field: 'projectId', severity: 'INFO', timing: 'IMMEDIATE',
+        message: `אין פרויקט משותף לארגוני המלאי ${joinHe(effectiveOrgs.map(orgCode))}. כדי לעדכן פרויקט אחד לכל השורות יש לבחור ארגון מלאי אחד בשדה "ארגון מלאי", או לעדכן בנפרד את השורות של כל ארגון.`
+      });
+    }
+    return { fieldMessages: out, notices };
+  };
+
   const handleApplyBulk = () => {
     setAttempted(true);
-    if (hasBlocking(allMessages)) {
+    // חסימה: ולידציות המסך, או פרויקט שלא מוגדר בארגון המלאי של חלק מהשורות (לא מעדכנים חלק מהשורות)
+    const projectBlocked = bulkDists.some(d => budgetMessagesFor(d).notices.some(m => m.ruleId === PROJECT_NOT_IN_ORG_RULE_ID && m.severity === 'ERROR'));
+    if (hasBlocking(allMessages) || projectBlocked) {
       focusFirstBlocking();
       return;
     }
     onApplyBulkEdit(selectedLineIds, bulkFields, bulkDists);
     onClose();
   };
-
-  const selectedOrgs = [...new Set(selectedLinesData.map(l => l.inventoryOrg).filter(Boolean))];
-  const isAllInventory = selectedLinesData.length > 0 && selectedLinesData.every(l => l.destinationType === 'Inventory');
 
   const bulkSelectClass = "w-full p-2 border border-blue-200 dark:border-blue-800/50 rounded-lg bg-white dark:bg-gray-800 text-xs outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors";
   const bulkLabelClass = "block text-[11px] font-bold text-blue-800/70 dark:text-blue-300/70 mb-1";
@@ -130,6 +195,13 @@ export default function BulkEditForm({
       <h4 className="font-extrabold text-blue-800 dark:text-blue-300 mb-4 border-b border-blue-100 dark:border-gray-700 pb-2 flex justify-between items-center">
         <span>עריכה מרובה עבור {selectedLineIds.length} שורות</span>
       </h4>
+      <p className="-mt-2 mb-4 text-xs font-semibold text-blue-900/70 dark:text-blue-300/70" data-testid="bulk-composition">
+        {[
+          expenseCount > 0 && `${expenseCount} הוצאה${serviceCount > 0 ? ` (מתוכן ${serviceCount} שירות)` : ''}`,
+          inventoryCount > 0 && `${inventoryCount} מלאי`
+        ].filter(Boolean).join(' · ')}
+        {anyInventoryAfter && anyExpenseAfter && ' · פרויקט ומשימה יחולו על כל השורות; סוג הוצאה ויחידה מממנת - על שורות ההוצאה בלבד'}
+      </p>
       
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
         
@@ -152,6 +224,11 @@ export default function BulkEditForm({
             <option value="Inventory">מלאי (Inventory)</option>
             <option value="Expense">הוצאה (Expense)</option>
           </select>
+          {servicesStayExpense && (
+            <p className="mt-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300" data-testid="bulk-services-stay-expense">
+              {serviceCount === 1 ? 'שורת השירות תישאר בהוצאה' : `${serviceCount} שורות השירות יישארו בהוצאה`}
+            </p>
+          )}
         </div>
 
         <div>
@@ -227,14 +304,17 @@ export default function BulkEditForm({
             {data.qualityRequirements?.map(q => <option key={q} value={q}>{q}</option>)}
           </select>
         </div>
+        {/* מאשר שירות: רק כשנבחרה שורת שירות, ומוחל על שורות השירות בלבד */}
+        {selectedLinesData.some(l => l.lineType === 'שירות') && (
         <div>
-          <label className={bulkLabelClass}>מאשר שירות</label>
-          <select value={bulkFields.serviceApprover || '__MIXED__'} onChange={(e) => setBulkFields({...bulkFields, serviceApprover: e.target.value})} className={bulkSelectClass}>
+          <label className={bulkLabelClass}>מאשר שירות (לשורות השירות)</label>
+          <select aria-label="מאשר שירות (עדכון קבוצתי)" value={bulkFields.serviceApprover === '__MIXED__' ? '__MIXED__' : String(bulkFields.serviceApprover ?? '')} onChange={(e) => setBulkFields({...bulkFields, serviceApprover: e.target.value})} className={bulkSelectClass}>
             <option value="__MIXED__" disabled hidden>-- ערכים שונים --</option>
-            <option value="">לא הוגדר</option>
-            {data.users?.map(u => <option key={u.id} value={u.firstName}>{u.firstName} {u.lastName}</option>)}
+            <option value="">בחר מאשר שירות...</option>
+            {data.users?.map(u => <option key={u.id} value={u.id}>{u.firstName} {u.lastName}</option>)}
           </select>
         </div>
+        )}
         
         <div>
           <label className={bulkLabelClass}>מזמין</label>
@@ -288,22 +368,9 @@ export default function BulkEditForm({
         <FieldMessageBelow messages={sectionMessages} className="-mt-1 mb-3" />
         
         {bulkDists.map((dist, idx) => {
-          const isBulkInventory = bulkFields.destinationType === 'Inventory' || (bulkFields.destinationType === '__MIXED__' && isAllInventory);
-          // ארגוני המלאי אחרי העדכון: הארגון שנבחר בטופס, או הארגונים הקיימים של השורות
-          const effectiveOrgs = bulkFields.inventoryOrg && bulkFields.inventoryOrg !== '__MIXED__' ? [bulkFields.inventoryOrg] : selectedOrgs;
-
-          // בדיקת החלוקה מול כל אחת מהשורות הנבחרות (לפי היעד והארגון שיהיו להן אחרי העדכון)
-          const distMessages = [];
-          selectedLinesData.forEach(line => {
-            const effLine = {
-              ...line,
-              destinationType: bulkFields.destinationType && bulkFields.destinationType !== '__MIXED__' ? bulkFields.destinationType : line.destinationType,
-              inventoryOrg: bulkFields.inventoryOrg && bulkFields.inventoryOrg !== '__MIXED__' ? bulkFields.inventoryOrg : line.inventoryOrg
-            };
-            getBudgetMessages(rules, effLine, dist).forEach(m => {
-              if (!distMessages.some(x => x.field === m.field && x.message === m.message)) distMessages.push(m);
-            });
-          });
+          // פרויקט חייב להתאים לשורות המלאי; סוג הוצאה ויחידה מממנת מוצגים כשיש שורות הוצאה
+          const isBulkInventory = anyInventoryAfter;
+          const { fieldMessages: distMessages, notices: distNotices } = budgetMessagesFor(dist);
           const commitBulkLov = (field, { value, text }) => {
             handleBulkDistChange(dist.id, field, value === '' ? '' : Number(value));
             const nextText = { ...(dist.lovText || {}) };
@@ -332,11 +399,14 @@ export default function BulkEditForm({
                   )}
                 </div>
 
-                <div className={`grid grid-cols-1 sm:grid-cols-2 ${!isBulkInventory ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-2 grow basis-full lg:basis-0 min-w-0`}>
+                <div className={`grid grid-cols-1 sm:grid-cols-2 ${anyExpenseAfter ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-2 grow basis-full lg:basis-0 min-w-0`}>
                   <BudgetLovFields
                     dist={dist}
                     orgIds={effectiveOrgs}
+                    orgMatch="any"
                     isInventory={isBulkInventory}
+                    showExpense={anyExpenseAfter}
+                    expenseLabelSuffix={anyInventoryAfter && anyExpenseAfter ? ' · לשורות הוצאה' : ''}
                     onCommit={commitBulkLov}
                     messages={distMessages}
                     labelClassName="text-[10px] text-gray-500 font-bold mb-0.5"
@@ -349,6 +419,12 @@ export default function BulkEditForm({
                   </button>
                 )}
               </div>
+              {/* פרויקט מול ארגוני המלאי של השורות - בנוסח מלא, עם דרך לפתור */}
+              {distNotices.length > 0 && (
+                <div data-testid="bulk-org-notices" className="border-t border-gray-100 dark:border-gray-700 pt-2">
+                  <FieldMessageBelow messages={distNotices} force className="mt-0!" />
+                </div>
+              )}
             </div>
           );
         })}

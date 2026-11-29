@@ -19,7 +19,7 @@ export function Badge({ tone = 'gray', children, className = '' }) {
 
 export const ValidityBadge = ({ status }) => <Badge tone={VALIDITY[status]?.tone}>{VALIDITY[status]?.label || status}</Badge>;
 
-export function ToolPage({ icon, title, subtitle, onBack, children }) {
+export function ToolPage({ icon, title, subtitle, onBack, demo = true, children }) {
   return (
     <div className="bg-white dark:bg-gray-800 rounded-3xl shadow-sm p-5 md:p-8 mt-6 transition-colors duration-300 border border-gray-100 dark:border-gray-700" dir="rtl">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-5 border-gray-100 dark:border-gray-700 mb-6 gap-4">
@@ -38,17 +38,17 @@ export function ToolPage({ icon, title, subtitle, onBack, children }) {
         </button>
       </div>
 
-      <div className="flex items-start gap-2 p-3 mb-5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 text-xs font-semibold text-amber-800 dark:text-amber-200">
+      {demo && <div className="flex items-start gap-2 p-3 mb-5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 text-xs font-semibold text-amber-800 dark:text-amber-200">
         <Icon name="warning" className="w-4 h-4 shrink-0" />
         <span>הנתונים במסך הזה הם נתוני דמו. בחיבור ל-EBS הם ייקראו דרך ה-API, לקריאה בלבד.</span>
-      </div>
+      </div>}
 
       {children}
     </div>
   );
 }
 
-export function SearchBox({ value, onChange, placeholder, ariaLabel, inputRef }) {
+export function SearchBox({ value, onChange, placeholder, ariaLabel, inputRef, onKeyDown, combobox }) {
   return (
     <div className="relative">
       <Icon name="search" className="w-5 h-5 absolute top-1/2 -translate-y-1/2 start-3 text-gray-400 pointer-events-none" />
@@ -59,6 +59,8 @@ export function SearchBox({ value, onChange, placeholder, ariaLabel, inputRef })
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={ariaLabel}
+        onKeyDown={onKeyDown}
+        {...(combobox ? { role: 'combobox', 'aria-expanded': combobox.expanded, 'aria-controls': combobox.listId, 'aria-autocomplete': 'list', 'aria-activedescendant': combobox.activeId } : {})}
         autoComplete="off"
         className="w-full ps-10 pe-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-white outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
       />

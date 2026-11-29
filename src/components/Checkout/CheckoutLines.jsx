@@ -209,6 +209,7 @@ export default function CheckoutLines({
           <BulkEditForm 
             selectedLineIds={selectedLineIds}
             selectedLinesData={selectedLinesData}
+            lineNumberOf={(id) => lines.findIndex(l => l.id === id) + 1 || null}
             onApplyBulkEdit={onApplyBulkEdit}
             onClose={() => setIsBulkEditOpen(false)}
           />

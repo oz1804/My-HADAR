@@ -457,6 +457,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       inventoryOrg: globalDestType === 'Expense' ? null : (globalOrg || ""), 
       subInventory: globalDestType === 'Expense' ? "" : globalSubInv, 
       buyer: "",
+      requester: currentUser.id,   // המזמין כברירת מחדל: המשתמש שמוסיף את הפריט
       serviceApprover: "",
       qualityRequirement: "לא נדרשת ביקורת",
       justification: "",
@@ -517,7 +518,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       subInventory: lineData.subInventory || "", 
       buyer: lineData.buyer || "",
       requester: lineData.requester || currentUser.id,
-      serviceApprover: lineData.serviceApprover || "",
+      // שורת שירות בלי מאשר: המזמין הוא מאשר השירות
+      serviceApprover: lineData.lineType === 'שירות' ? (lineData.serviceApprover || lineData.requester || currentUser.id) : "",
       qualityRequirement: "לא נדרשת ביקורת",
       justification: "",
       buyerNotes: "",

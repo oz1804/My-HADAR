@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { searchErpItems, getItemStatus } from '../../services/itemStatusService';
 import { ToolPage, SearchBox, Section, Badge, Ltr } from './toolsUi';
+import { isLive } from '../../services/apiConfig';
 import { formatDay } from './toolsFormat';
 
 // ==========================================
@@ -25,14 +26,14 @@ export default function ItemStatusCheck({ globalOrg, initialItemId = null, onOpe
 
   useEffect(() => {
     let cancelled = false;
-    searchErpItems(query).then(list => { if (!cancelled) setResults(list); });
+    searchErpItems(query).then(list => { if (!cancelled) setResults(list || []); }, () => { if (!cancelled) setResults([]); });
     return () => { cancelled = true; };
   }, [query]);
 
   useEffect(() => {
     let cancelled = false;
     if (selectedId == null) return undefined;
-    getItemStatus(selectedId).then(d => { if (!cancelled) setDetail(d); });
+    getItemStatus(selectedId).then(d => { if (!cancelled) setDetail(d); }, () => { if (!cancelled) setDetail(null); });
     return () => { cancelled = true; };
   }, [selectedId]);
 
@@ -93,7 +94,7 @@ export default function ItemStatusCheck({ globalOrg, initialItemId = null, onOpe
   };
 
   return (
-    <ToolPage icon="stack" title="סטטוס פריט ב-ERP" subtitle="הסטטוס של הפריט בכל ארגון מלאי, והאם הסטטוס מאפשר רכש." onBack={onBack}>
+    <ToolPage icon="stack" title="סטטוס פריט ב-ERP" subtitle="הסטטוס של הפריט בכל ארגון מלאי, והאם הסטטוס מאפשר רכש." onBack={onBack} demo={!isLive('itemStatus')}>
       <div className="relative max-w-2xl">
         <SearchBox inputRef={inputRef} value={query} onChange={setQuery} placeholder='חיפוש לפי מק"ט, תיאור, יצרן או מק"ט יצרן' ariaLabel="חיפוש פריט" />
         {query.trim().length >= 2 && (
