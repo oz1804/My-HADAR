@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import data from '../data/data.json'; 
 import CatalogItemRow from './CatalogItemRow';
 import CatalogItemCard from './CatalogItemCard'; 
+import { agreementsForItem, agreementsMatching, blanketServiceItems, supplierName } from '../utils/blanketAgreements';
 
 export default function SearchResults({ 
   query, 
@@ -9,40 +10,69 @@ export default function SearchResults({
   onNavigate, 
   onAddToCart, 
   onQuickOrder,
+  onAddBlanketService,        // שורת שירות מהזמנת מסגרת (מזהה bpa-<שורה>)
+  onQuickOrderBlanketService,
   favoriteItems = [],
   toggleFavorite // התיקון (השם תואם למה שנשלח מ-App.jsx)
 }) {
   const [selectedMfrs, setSelectedMfrs] = useState([]);
+  const [selectedAgreements, setSelectedAgreements] = useState([]);   // מספרי הזמנות מסגרת
   
   // הסטייט החדש שמנהל את מצב התצוגה ('list' או 'grid')
   const [viewMode, setViewMode] = useState('grid');
 
+  // מסגרות שמספרן תואם לחיפוש - כל השורות שלהן (פריטים ושירותים) נכנסות לתוצאות
+  const matchedAgreements = useMemo(() => agreementsMatching(query), [query]);
+
+  // פריטי קטלוג + שורות שירות מהזמנות מסגרת (מוצגות כפריטים). לכל תוצאה: המסגרות שלה
   const baseResults = useMemo(() => {
-    if (!query) return data.catalogItems;
-    const lowerQuery = query.toLowerCase();
-    
-    return data.catalogItems.filter(item => {
-      return (
-        (item.description && item.description.toLowerCase().includes(lowerQuery)) ||
-        (item.sku && item.sku.toLowerCase().includes(lowerQuery)) ||
-        (item.manufacturer && item.manufacturer.toLowerCase().includes(lowerQuery)) ||
-        (item.manufacturerSku && item.manufacturerSku.toLowerCase().includes(lowerQuery))
-      );
-    });
-  }, [query]);
+    const lowerQuery = (query || '').toLowerCase();
+    const agreementNumbers = matchedAgreements.map(h => String(h.poNumber));
+    const has = (v) => !!v && String(v).toLowerCase().includes(lowerQuery);
+    const items = data.catalogItems
+      .map(item => ({ item, agreements: agreementsForItem(item.id).map(a => String(a.poNumber)) }))
+      .filter(({ item, agreements }) => !query
+        || has(item.description) || has(item.sku) || has(item.manufacturer) || has(item.manufacturerSku)
+        || agreements.some(n => agreementNumbers.includes(n)));
+    const services = blanketServiceItems()
+      .map(item => ({ item, agreements: [String(item.poNumber)] }))
+      .filter(({ item }) => !query
+        || has(item.description) || has(item.agreementDescription) || has(item.supplierName)
+        || agreementNumbers.includes(String(item.poNumber)));
+    return [...items, ...services];
+  }, [query, matchedAgreements]);
 
   const availableMfrs = useMemo(() => {
     const mfrs = new Set();
-    baseResults.forEach(item => {
+    baseResults.forEach(({ item }) => {
       if (item.manufacturer) mfrs.add(item.manufacturer);
     });
     return Array.from(mfrs).sort();
   }, [baseResults]);
 
-  const finalResults = useMemo(() => {
-    if (selectedMfrs.length === 0) return baseResults;
-    return baseResults.filter(item => selectedMfrs.includes(item.manufacturer));
-  }, [baseResults, selectedMfrs]);
+  // הזמנות המסגרת שבתוצאות, עם מספר התוצאות בכל אחת
+  const availableAgreements = useMemo(() => {
+    const counts = {};
+    baseResults.forEach(({ agreements }) => agreements.forEach(n => { counts[n] = (counts[n] || 0) + 1; }));
+    return Object.keys(counts).sort().map(n => {
+      const h = data.purchaseOrders.find(p => String(p.poNumber) === n);
+      return { poNumber: n, description: h?.description || '', count: counts[n] };
+    });
+  }, [baseResults]);
+
+  const finalResults = useMemo(() => baseResults
+    .filter(({ item }) => selectedMfrs.length === 0 || selectedMfrs.includes(item.manufacturer))
+    .filter(({ agreements }) => selectedAgreements.length === 0 || agreements.some(n => selectedAgreements.includes(n)))
+    .map(({ item }) => item),
+  [baseResults, selectedMfrs, selectedAgreements]);
+
+  const toggleAgreement = (n) => setSelectedAgreements(prev => (prev.includes(n) ? prev.filter(x => x !== n) : [...prev, n]));
+  const hasFilters = selectedMfrs.length > 0 || selectedAgreements.length > 0;
+  const clearFilters = () => { setSelectedMfrs([]); setSelectedAgreements([]); };
+
+  // הוספה לסל: שורת שירות ממסגרת או פריט קטלוג
+  const addHandler = (id, qty) => (String(id).startsWith('bpa-') ? onAddBlanketService?.(id, qty) : onAddToCart?.(id, qty));
+  const quickHandler = (id, qty) => (String(id).startsWith('bpa-') ? onQuickOrderBlanketService?.(id, qty) : onQuickOrder?.(id, qty));
 
   const toggleMfr = (mfr) => {
     setSelectedMfrs(prev => 
@@ -108,10 +138,20 @@ export default function SearchResults({
         </div>
       </div>
 
+      {/* חיפוש לפי מספר הזמנת מסגרת: פרטי המסגרת */}
+      {matchedAgreements.map(h => (
+        <div key={h.id} data-testid="agreement-banner" className="mb-6 p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800/50 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
+          <span className="font-black text-indigo-900 dark:text-indigo-200">הזמנת מסגרת <bdi dir="ltr">{h.poNumber}</bdi></span>
+          <span className="font-semibold text-indigo-800 dark:text-indigo-300">{h.description}</span>
+          <span className="text-indigo-700 dark:text-indigo-300">ספק: <b>{supplierName(h.supplierId)}</b></span>
+          {h.endDate && <span className="text-indigo-700 dark:text-indigo-300">בתוקף עד <b><bdi dir="ltr">{h.endDate.split('-').reverse().join('.')}</bdi></b></span>}
+        </div>
+      ))}
+
       <div className="flex flex-col lg:flex-row gap-6">
         
         {/* סרגל צדדי - פילטרים */}
-        {availableMfrs.length > 0 && (
+        {(availableMfrs.length > 0 || availableAgreements.length > 0) && (
           <div className="w-full lg:w-64 shrink-0">
             <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-5 border border-gray-100 dark:border-gray-700 sticky top-24">
               <h3 className="font-black text-gray-900 dark:text-white mb-4 flex items-center gap-2 border-b border-gray-100 dark:border-gray-700 pb-3">
@@ -121,8 +161,30 @@ export default function SearchResults({
                 סינון תוצאות
               </h3>
               
-              <div className="space-y-4">
-                <div>
+              <div className="space-y-5">
+                {availableAgreements.length > 0 && (
+                  <div data-testid="agreement-filter">
+                    <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">הזמנת מסגרת</h4>
+                    <div className="space-y-2.5">
+                      {availableAgreements.map(a => (
+                        <label key={a.poNumber} className="flex items-start gap-3 cursor-pointer group">
+                          <input
+                            type="checkbox"
+                            aria-label={`הזמנת מסגרת ${a.poNumber}`}
+                            checked={selectedAgreements.includes(a.poNumber)}
+                            onChange={() => toggleAgreement(a.poNumber)}
+                            className="w-5 h-5 mt-0.5 border-2 border-gray-300 dark:border-gray-600 rounded-lg text-blue-600 focus:ring-blue-500 focus:ring-offset-0 dark:bg-gray-700 transition-colors cursor-pointer shrink-0"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-sm font-semibold text-gray-700 dark:text-gray-300 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors"><bdi dir="ltr">{a.poNumber}</bdi> <span className="text-xs text-gray-400">({a.count})</span></span>
+                            <span className="block text-[11px] text-gray-500 dark:text-gray-400 truncate" title={a.description}>{a.description}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {availableMfrs.length > 0 && <div>
                   <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">יצרן / מותג</h4>
                   <div className="space-y-2.5 max-h-[300px] overflow-y-auto scrollbar-thin pr-1">
                     {availableMfrs.map(mfr => (
@@ -141,12 +203,12 @@ export default function SearchResults({
                       </label>
                     ))}
                   </div>
-                </div>
+                </div>}
               </div>
 
-              {selectedMfrs.length > 0 && (
+              {hasFilters && (
                 <button 
-                  onClick={() => setSelectedMfrs([])}
+                  onClick={clearFilters}
                   className="w-full mt-6 py-2 text-xs font-bold text-red-500 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 rounded-xl transition-colors cursor-pointer"
                 >
                   נקה פילטרים
@@ -169,9 +231,9 @@ export default function SearchResults({
               <p className="text-gray-500 dark:text-gray-400 max-w-md">
                 לא הצלחנו למצוא תוצאות עבור החיפוש הנוכחי או הסינון שבחרת. נסה לחפש לפי מונח כללי יותר או נקה את הפילטרים.
               </p>
-              {selectedMfrs.length > 0 && (
+              {hasFilters && (
                 <button 
-                  onClick={() => setSelectedMfrs([])}
+                  onClick={clearFilters}
                   className="mt-6 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition-all cursor-pointer"
                 >
                   נקה פילטרים
@@ -186,8 +248,8 @@ export default function SearchResults({
                   <CatalogItemRow 
                     key={item.id}
                     item={item}
-                    onAddToCart={onAddToCart}
-                    onQuickOrder={onQuickOrder}
+                    onAddToCart={addHandler}
+                    onQuickOrder={quickHandler}
                     onToggleFavorite={toggleFavorite} // התיקון: מעביר את הפונקציה התקינה
                     isFavorite={favoriteItems.includes(item.id)}
                     onNavigate={onNavigate}
@@ -200,8 +262,8 @@ export default function SearchResults({
                   <CatalogItemCard 
                     key={item.id}
                     item={item}
-                    onAddToCart={onAddToCart}
-                    onQuickOrder={onQuickOrder}
+                    onAddToCart={addHandler}
+                    onQuickOrder={quickHandler}
                     onToggleFavorite={toggleFavorite} // התיקון: מעביר את הפונקציה התקינה
                     isFavorite={favoriteItems.includes(item.id)}
                     onNavigate={onNavigate}

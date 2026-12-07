@@ -1,5 +1,5 @@
 // ==========================================
-// המתג בין נתוני הדמו ל-API (שרת Next.js שפונה ל-ORDS)
+// המתג בין נתוני הדמו ל-API (שרת NestJS שפונה ל-ORDS)
 // ההגדרות נקראות ממשתני סביבה של Vite (קובץ .env, ראו .env.example):
 //   VITE_USE_MOCKS     true (ברירת מחדל) = נתוני דמו; false = כל השירותים מול ה-API
 //   VITE_LIVE_SERVICES שירותים שעובדים מול ה-API גם כשנתוני הדמו פעילים, מופרדים בפסיק
@@ -9,7 +9,7 @@
 const env = import.meta.env || {};
 
 // שמות השירותים שאפשר להעביר ל-API (שם הקובץ בלי Service)
-export const SERVICES = ['approvalConfig', 'funds', 'itemStatus', 'projectCheck', 'umx', 'validation'];
+export const SERVICES = ['approvalConfig', 'funds', 'itemStatus', 'projectCheck', 'requisitionReport', 'requisitionStaging', 'umx', 'validation'];
 
 export const API_BASE = String(env.VITE_API_BASE || '/api').replace(/\/+$/, '');
 export const USE_MOCKS = String(env.VITE_USE_MOCKS ?? 'true').trim().toLowerCase() !== 'false';

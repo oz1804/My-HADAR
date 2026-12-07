@@ -2,11 +2,12 @@ import { useState, useEffect, useMemo } from 'react';
 import data from '../../data/data.json';
 import { getApprovalConfig } from '../../services/approvalConfigService';
 import { checkFunds, fundsFailureMessage } from '../../services/fundsService';
-import { buildApprovalList, suggestKeyMemberSteps, requiredStepGroups, isGroupMember } from '../../utils/approvalEngine';
+import { buildApprovalList, suggestKeyMemberSteps, departedKeyMembers, requiredStepGroups, isGroupMember, isUserActive, leftOrgText } from '../../utils/approvalEngine';
 import { runScreen, hasBlocking } from '../../utils/validationEngine';
 import { routingContext } from '../../utils/validationScreens';
 import { useValidationRules } from '../../hooks/validationRulesContext';
 import ValidationSummary from '../Validation/ValidationSummary';
+import { loadCartRouting, saveCartRouting, clearCartRouting } from '../../utils/cartRouting';
 
 const money = (n) => `₪${(Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -37,7 +38,8 @@ const mergeKeyMembers = (prev, suggested, groupCodes, config) => {
   const marked = prev.map(step => {
     if (step.requiredGroupCode || step.kind !== 'USER') return step;
     const fromRule = suggested.find(sg => String(sg.userId) === String(step.userId));
-    if (fromRule) return { ...step, source: fromRule.source, requiredGroupCode: fromRule.requiredGroupCode, title: fromRule.title, reasons: fromRule.reasons };
+    // own - מה שהמבקש בחר, כדי שבשמירת הסבב לסל יישמר המאשר שלו ולא רק הסימון מהפרויקט
+    if (fromRule) return { ...step, own: { source: step.source, title: step.title }, source: fromRule.source, requiredGroupCode: fromRule.requiredGroupCode, title: fromRule.title, reasons: fromRule.reasons };
     const group = groupCodes.find(code => isGroupMember(step.userId, code, config));
     return group ? { ...step, requiredGroupCode: group } : step;
   });
@@ -61,10 +63,14 @@ const ErrorBox = ({ title, messages }) => (
   </div>
 );
 
-export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, lines, validationMessages = [], headerBuyer, headerOrg, editingRequisitionId, onSubmitApproval }) {
-  // המגירה מורכבת מחדש בכל פתיחה, ולכן המצב ההתחלתי מחושב פעם אחת כאן
-  const [manualSteps, setManualSteps] = useState(() => {
+// מאשר שלא נכנס לסבב כי עזב את הארגון - מוצג למבקש למידע
+const skippedEntry = (user, why) => ({ userId: user.id, name: `${user.firstName} ${user.lastName || ''}`.trim(), why, leftText: leftOrgText(user) });
+
+// ברירת המחדל: רשימת המאשרים המועדפת של המשתמש, ואם אין - הממונה הישיר.
+// עובד שעזב את הארגון לא נכנס לסבב: מחזיר { steps, skipped }
+const defaultManualSteps = (currentUser) => {
     const initialSteps = [];
+    const skipped = [];
     // קריאת רשימת מאשרים מועדפת מהזיכרון
     const storedPrefs = JSON.parse(localStorage.getItem('appPreferences')) || {};
     const userPrefs = storedPrefs[currentUser.id] || {};
@@ -73,15 +79,44 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
     if (preferredApprovers.length > 0) {
       preferredApprovers.forEach(userId => {
         const approverObj = data.users.find(u => String(u.id) === String(userId));
-        if (approverObj) initialSteps.push(userStep(approverObj, 'PREFERRED', 'אישור מועדף'));
+        if (approverObj && !isUserActive(approverObj)) skipped.push(skippedEntry(approverObj, 'מאשר מועדף'));
+        else if (approverObj) initialSteps.push(userStep(approverObj, 'PREFERRED', 'אישור מועדף'));
       });
-    } else {
-      // Fallback לממונה הישיר אם אין רשימה
-      const supervisor = data.users.find(u => u.id === currentUser.supervisor);
-      if (supervisor) initialSteps.push(userStep(supervisor, 'SUPERVISOR', 'אישור ממונה ישיר'));
     }
-    return initialSteps;
+    if (initialSteps.length === 0) {
+      // Fallback לממונה הישיר אם אין רשימה (או שכל המאשרים ברשימה עזבו את הארגון)
+      const supervisor = data.users.find(u => u.id === currentUser.supervisor);
+      if (supervisor && !isUserActive(supervisor)) skipped.push(skippedEntry(supervisor, 'ממונה ישיר'));
+      else if (supervisor) initialSteps.push(userStep(supervisor, 'SUPERVISOR', 'אישור ממונה ישיר'));
+    }
+    return { steps: initialSteps, skipped };
+};
+
+// סבב שנשמר לסל: המאשרים שהמבקש קבע, בסדר שקבע (משתמש שכבר לא קיים - לא נטען; מי שעזב את הארגון - לא נכנס)
+const restoredSteps = (saved) => {
+  const skipped = [];
+  const steps = saved.steps.flatMap(s => {
+    const u = data.users.find(x => String(x.id) === String(s.userId));
+    if (!u) return [];
+    if (!isUserActive(u)) { skipped.push(skippedEntry(u, 'מהסבב שנשמר בסל')); return []; }
+    const step = userStep(u, s.source, s.title);
+    return [s.requiredGroupCode ? { ...step, requiredGroupCode: s.requiredGroupCode } : step];
   });
+  return { steps, skipped };
+};
+
+export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, lines, validationMessages = [], headerBuyer, headerOrg, editingRequisitionId, onSubmitApproval }) {
+  // המגירה מורכבת מחדש בכל פתיחה, ולכן המצב ההתחלתי מחושב פעם אחת כאן.
+  // סבב שהמשתמש ערך נשמר לסל (localStorage) עד השליחה, ונטען במקום ברירת המחדל
+  const [savedRouting] = useState(() => loadCartRouting(currentUser.id));
+  const [initial] = useState(() => (savedRouting ? restoredSteps(savedRouting) : defaultManualSteps(currentUser)));
+  const [manualSteps, setManualSteps] = useState(initial.steps);
+  // מאשרים שלא נכנסו לסבב כי עזבו את הארגון (מועדף, ממונה ישיר, סבב שמור, בעל תפקיד בפרויקט)
+  const [skippedApprovers, setSkippedApprovers] = useState(initial.skipped);
+  // ממוני כספים מהפרויקט שהמבקש הסיר - לא מוחזרים לסבב בפתיחה הבאה
+  const [dismissedUserIds, setDismissedUserIds] = useState(() => savedRouting?.dismissedUserIds || []);
+  // הסבב נערך (או נטען מהסל) - ולכן נשמר לסל
+  const [isCustomized, setIsCustomized] = useState(!!savedRouting);
   const [selectedUserToAdd, setSelectedUserToAdd] = useState('');
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [config, setConfig] = useState(null);
@@ -98,9 +133,17 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
       if (cancelled) return;
       setConfig(cfg);
       setFunds(fundsResult);
-      // ממונה הכספים מהפרויקט (Primary Planner) - נכנס לרשימה שהמבקש יכול לסדר ולהסיר
-      const suggested = suggestKeyMemberSteps({ lines, headerOrg, requesterId: currentUser.id, config: cfg });
-      setManualSteps(prev => mergeKeyMembers(prev, suggested, requiredStepGroups(cfg), cfg));
+      // ממונה הכספים מהפרויקט (Primary Planner) - נכנס לרשימה שהמבקש יכול לסדר ולהסיר.
+      // בסבב שנשמר לסל: מי שהמבקש הסיר לא חוזר, וממונה מפרויקט שכבר לא בשורות יוצא מהסבב
+      const suggested = suggestKeyMemberSteps({ lines, headerOrg, requesterId: currentUser.id, config: cfg })
+        .filter(sg => !dismissedUserIds.map(String).includes(String(sg.userId)));
+      const departedPlanners = departedKeyMembers({ lines, headerOrg, requesterId: currentUser.id, config: cfg })
+        .map(d => ({ userId: d.userId, name: d.name, why: `${d.roleLabel} ב${d.projects.length > 1 ? 'פרויקטים' : 'פרויקט'} ${d.projects.join(', ')}`, leftText: d.leftText }));
+      if (departedPlanners.length) setSkippedApprovers(prev => [...prev.filter(p => !departedPlanners.some(d => d.userId === p.userId && d.why === p.why)), ...departedPlanners]);
+      setManualSteps(prev => mergeKeyMembers(
+        prev.filter(step => step.source !== 'KEY_MEMBER' || suggested.some(sg => String(sg.userId) === String(step.userId))),
+        suggested, requiredStepGroups(cfg), cfg
+      ));
     }, (err) => {
       // שגיאה מה-API: הסבב לא נטען, ולכן אי אפשר לשלוח. ההודעה מוצגת במגירה
       if (!cancelled) setLoadError(err?.message || 'לא ניתן לטעון את סבב המאשרים.');
@@ -115,6 +158,25 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
     if (!config) return { steps: manualSteps.map((s, i) => ({ ...s, stage: i + 1 })), errors: [] };
     return buildApprovalList({ lines, headerOrg, headerBuyer, requesterId: currentUser.id, config, manualSteps });
   }, [config, manualSteps, lines, headerOrg, headerBuyer, currentUser]);
+
+  // שמירת הסבב שנערך לסל - אחרי שהגדרות הסבב נטענו (כדי שממונה הכספים מהפרויקט כבר במקומו)
+  useEffect(() => {
+    if (config && isCustomized) saveCartRouting(currentUser.id, { steps: manualSteps, dismissedUserIds });
+  }, [config, isCustomized, manualSteps, dismissedUserIds, currentUser.id]);
+
+  // חזרה לברירת המחדל: הרשימה המועדפת / הממונה הישיר, וממונה הכספים מהפרויקט
+  const handleResetRouting = () => {
+    clearCartRouting(currentUser.id);
+    setIsCustomized(false);
+    setDismissedUserIds([]);
+    const { steps: base, skipped } = defaultManualSteps(currentUser);
+    const departedPlanners = config ? departedKeyMembers({ lines, headerOrg, requesterId: currentUser.id, config })
+      .map(d => ({ userId: d.userId, name: d.name, why: `${d.roleLabel} ב${d.projects.length > 1 ? 'פרויקטים' : 'פרויקט'} ${d.projects.join(', ')}`, leftText: d.leftText })) : [];
+    setSkippedApprovers([...skipped, ...departedPlanners]);
+    setManualSteps(config
+      ? mergeKeyMembers(base, suggestKeyMemberSteps({ lines, headerOrg, requesterId: currentUser.id, config }), requiredStepGroups(config), config)
+      : base);
+  };
 
   const stageSizes = useMemo(() => routingSteps.reduce((m, s) => ({ ...m, [s.stage]: (m[s.stage] || 0) + 1 }), {}), [routingSteps]);
   const fundsFailures = funds && !funds.ok ? funds.accounts.filter(a => !a.ok).map(fundsFailureMessage) : [];
@@ -136,11 +198,16 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
       const groupRule = group ? config.approvalRules.find(r => r.action?.groupCode === group && r.action?.stepTitle) : null;
       setManualSteps(prev => [...prev, group ? { ...step, requiredGroupCode: group, title: groupRule?.action.stepTitle || step.title } : step]);
       setSelectedUserToAdd('');
+      setIsCustomized(true);
     }
   };
 
   const handleRemoveApprover = (stepId) => {
+    const removed = manualSteps.find(step => step.id === stepId);
+    // ממונה כספים מהפרויקט שהוסר - נזכר, כדי שלא יחזור בפתיחה הבאה
+    if (removed?.source === 'KEY_MEMBER') setDismissedUserIds(prev => [...prev, String(removed.userId)]);
     setManualSteps(prev => prev.filter(step => step.id !== stepId));
+    setIsCustomized(true);
   };
 
   // גרירה - רק בין המאשרים שהמשתמש בחר (המאשרים לפי חוק והקניינים נעולים)
@@ -163,6 +230,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
       return newSteps;
     });
     setDraggedIndex(index);
+    setIsCustomized(true);
   };
 
   const handleDragOver = (e) => {
@@ -184,6 +252,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
       setIsSubmitting(false);
       return;
     }
+    clearCartRouting(currentUser.id);   // הדרישה נשלחה - הסבב השמור לסל כבר לא רלוונטי
     onClose();
   };
 
@@ -216,6 +285,15 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
             </button>
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">גרור כדי לשנות את סדר המאשרים שבחרת ושל ממונה הכספים. שאר המאשרים לפי חוקי המערכת והקניינים נקבעים אוטומטית.</p>
+          {isCustomized && (
+            <div data-testid="routing-saved" className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800/50 text-xs">
+              <span className="flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300 min-w-0">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor" className="w-4 h-4 shrink-0"><path strokeLinecap="round" strokeLinejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0111.186 0z" /></svg>
+                הסבב שערכת שמור בסל עד השליחה
+              </span>
+              <button type="button" onClick={handleResetRouting} className="shrink-0 font-bold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer">חזרה לברירת המחדל</button>
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 scrollbar-thin space-y-6">
@@ -245,6 +323,12 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
 
           <ValidationSummary messages={routingMessages} titles={{ ERROR: 'לא ניתן לשלוח לאישור' }} />
 
+          {skippedApprovers.length > 0 && (
+            <div data-testid="skipped-approvers" className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 text-xs text-amber-800 dark:text-amber-200">
+              <div className="font-black mb-1">לא נכנסו לסבב כי עזבו את הארגון</div>
+              {skippedApprovers.map((s, i) => <div key={`${s.userId}-${i}`} className="font-medium">{s.name} ({s.why}) {s.leftText}</div>)}
+            </div>
+          )}
           {routingErrors.length > 0 && <ErrorBox title="לא ניתן להשלים את סבב המאשרים" messages={routingErrors.map(e => e.message)} />}
 
           {routingSteps.length === 0 ? (
@@ -297,6 +381,11 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
                           <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                             {step.kind === 'GROUP' ? (step.role ? `חברי הקבוצה: ${step.role}` : 'אין חברים פעילים בקבוצה') : step.role}
                           </div>
+                          {step.departedMembers?.length > 0 && (
+                            <div data-testid="departed-members" className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mt-0.5">
+                              לא נמשכו (עזבו את הארגון): {step.departedMembers.join(', ')}
+                            </div>
+                          )}
                           {notInGroup && (
                             <div className="text-[11px] font-bold text-amber-600 dark:text-amber-400 mt-1">לא חבר/ה בקבוצת ממוני הכספים · נשאר/ת בסבב כמאשר/ת</div>
                           )}
@@ -350,7 +439,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
                 className="flex-1 min-w-0 p-2 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 rounded-xl text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
               >
                 <option value="">בחר משתמש...</option>
-                {data.users.filter(u => u.id !== currentUser.id).map(u => (
+                {data.users.filter(u => u.id !== currentUser.id && isUserActive(u)).map(u => (
                   <option key={u.id} value={u.id}>{u.firstName} {u.lastName || ''} {u.job ? `- ${u.job}` : ''}{config && requiredGroups.some(code => isGroupMember(u.id, code, config)) ? ' · ממוני כספים' : ''}</option>
                 ))}
               </select>

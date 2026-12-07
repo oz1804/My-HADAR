@@ -128,6 +128,7 @@ const mockReserveFunds = (requisition, userId) => {
     id: nextId++,
     requisitionId: requisition.id,
     requisitionNumber: requisition.requisitionNumber,
+    hadarNumber: requisition.hadarNumber ?? null,
     requisitionLineId: line.id,
     lineNumber: line.lineNumber,
     distributionId: dist.id,

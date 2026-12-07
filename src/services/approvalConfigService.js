@@ -16,7 +16,8 @@ const mockGetApprovalConfig = () => respond({
   itemClassifications: data.itemClassifications || [],
   approverGroups: data.approverGroups || [],
   approvalRules: data.approvalRules || [],
-  users: data.users.map(({ id, username, firstName, lastName, job }) => ({ id, username, firstName, lastName, job })),
+  // startDate / endDate - כמו FND_USER: משתמש שעזב את הארגון לא נמשך מקבוצות המאשרים
+  users: data.users.map(({ id, username, firstName, lastName, job, startDate, endDate }) => ({ id, username, firstName, lastName, job, startDate, endDate })),
   buyers: data.buyers || [],
   inventoryOrganizations: data.inventoryOrganizations || [],
   // אנשי מפתח בפרויקט (כמו Key Members ב-EBS Projects) - לחוקים שמושכים מאשר מהפרויקט

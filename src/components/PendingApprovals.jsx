@@ -2,6 +2,7 @@ import data from '../data/data.json';
 import RequisitionDetails from './Requisitions/RequisitionDetails';
 import { StatusBadge, Icon } from './Requisitions/RequisitionUiParts';
 import { formatMoney, formatDate } from './Requisitions/requisitionUi';
+import RequisitionNumber from './Requisitions/RequisitionNumber';
 import { getActionableSteps, stepRoleLabel } from '../utils/approvalEngine';
 
 const userName = (id) => {
@@ -90,7 +91,7 @@ export default function PendingApprovals({ requisitions, currentUser, selectedId
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
                 {pending.map(req => (
                   <tr key={req.id} onClick={() => onSelect(req.id)} className="group cursor-pointer transition-colors hover:bg-blue-50/40 dark:hover:bg-gray-700/40" data-testid="pending-row">
-                    <td className="px-4 py-3.5 font-mono font-bold text-gray-900 dark:text-white whitespace-nowrap">{req.requisitionNumber}</td>
+                    <td className="px-4 py-3"><RequisitionNumber req={req} /></td>
                     <td className="px-4 py-3.5 max-w-xs"><span className={`truncate block ${req.description ? 'font-semibold text-gray-800 dark:text-gray-200' : 'text-gray-400 italic'}`}>{req.description || 'ללא תיאור'}</span></td>
                     <td className="px-4 py-3.5 text-gray-700 dark:text-gray-300 whitespace-nowrap">{userName(req.creatorId)}</td>
                     <td className="px-4 py-3.5 text-gray-700 dark:text-gray-300">{getActionableSteps(req, currentUser.id).map(stepRoleLabel).join(', ')}</td>
@@ -109,7 +110,7 @@ export default function PendingApprovals({ requisitions, currentUser, selectedId
               <div key={req.id} onClick={() => onSelect(req.id)} className="p-4 rounded-2xl border border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800/40 active:bg-gray-50 dark:active:bg-gray-700/40 cursor-pointer">
                 <div className="flex justify-between items-start gap-3">
                   <div className="min-w-0">
-                    <div className="font-mono font-black text-gray-900 dark:text-white">{req.requisitionNumber}</div>
+                    <RequisitionNumber req={req} strong />
                     <div className={`text-sm mt-0.5 truncate ${req.description ? 'text-gray-700 dark:text-gray-300 font-semibold' : 'text-gray-400 italic'}`}>{req.description || 'ללא תיאור'}</div>
                   </div>
                   <StatusBadge status={req.status} />

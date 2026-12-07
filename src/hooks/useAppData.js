@@ -7,6 +7,11 @@ import { isReqLineOnPo, requisitionHasPo } from '../utils/purchaseOrders';
 import { reserveFunds, releaseFunds, fundsFailureMessage } from '../services/fundsService';
 import { applyDecision, getActionableSteps, stepRoleLabel } from '../utils/approvalEngine';
 import { makeAction, appendActions } from '../utils/actionHistory';
+import { clearCartRouting } from '../utils/cartRouting';
+import { findBlanketServiceItem } from '../utils/blanketAgreements';
+import { LIFECYCLE, OUTCOMES, queueRequisition, claimRequisition, finishProcessing, retryApprovalStart, canRetryApproval, demoRequestId } from '../utils/requisitionLifecycle';
+import { nextHadarNumber, nextErpNumber, formatHadarNumber, requisitionRef } from '../utils/requisitionNumbers';
+import { isDemoConcurrent } from '../services/stagingMonitorService';
 
 // ==========================================
 // הגדרות קבועות: סטטוסים ופעולות מותרות (State Machine)
@@ -17,7 +22,12 @@ export const REQ_STATUS = {
   REJECTED: 'REJECTED',
   APPROVED: 'APPROVED',
   RETURNED: 'RETURNED',
-  CANCELLED: 'CANCELLED'
+  CANCELLED: 'CANCELLED',
+  // מחזור החיים עד EBS (טבלת ה-staging והקונקרנט) - ראו requisitionLifecycle.js
+  RECEIVED: LIFECYCLE.RECEIVED,
+  PROCESSING: LIFECYCLE.PROCESSING,
+  ERROR: LIFECYCLE.ERROR,
+  APPROVAL_NOT_STARTED: LIFECYCLE.APPROVAL_NOT_STARTED
 };
 
 // אילו פעולות מותרות בכל סטטוס (המסכים ישתמשו בזה כדי להחליט אילו כפתורים להציג)
@@ -27,7 +37,13 @@ export const REQ_STATUS_ACTIONS = {
   'REJECTED':   ['view', 'edit', 'copy', 'delete'],
   'APPROVED':   ['view', 'cancel', 'copy'],
   'RETURNED':   ['view', 'edit', 'cancel', 'copy'],
-  'CANCELLED':  ['view', 'copy']
+  'CANCELLED':  ['view', 'copy'],
+  // נקלט: עדיין אפשר למשוך לעריכה או למחוק (רק כל עוד הקונקרנט לא לקח את הדרישה)
+  'RECEIVED':   ['view', 'edit', 'copy', 'delete'],
+  // בעיבוד / נוצרה והסבב לא הופעל: רק צפייה והעתקה. את הסבב מפעיל הקונקרנט מחדש, ובסוף התמיכה
+  'PROCESSING': ['view', 'copy'],
+  'ERROR':      ['view', 'edit', 'copy', 'delete'],
+  'APPROVAL NOT STARTED': ['view', 'copy']
 };
 
 // ==========================================
@@ -44,8 +60,13 @@ export const hasApprovedLines = (req) => (req?.lines || []).some(l => isLineAppr
 export const lockedLinesOf = (req) => (req?.lines || []).filter(l => isLineApproved(req, l) && !isLineCancelled(l));
 
 const unapprovedLineIds = (req) => (req?.lines || []).filter(l => !isLineApproved(req, l)).map(l => l.id);
-// סטטוס לשמירה בלי שליחה: דרישה שאושרה נשארת בסטטוס שלה, אחרת טיוטה
-const draftStatusFor = (req) => (isAmendment(req) && req.status !== REQ_STATUS.IN_PROCESS ? req.status : REQ_STATUS.INCOMPLETE);
+// סטטוס לשמירה בלי שליחה: דרישה שאושרה נשארת בסטטוס שלה (הוחזרה מקניין / נדחתה), אחרת טיוטה.
+// דרישה שאושרה ונמצאת בדרך ל-EBS (או נכשלה שם) חוזרת ל"הוחזרה מקניין"
+const SENT_STATUSES = ['IN PROCESS', 'RECEIVED', 'PROCESSING', 'ERROR', 'APPROVAL NOT STARTED'];
+const draftStatusFor = (req) => {
+  if (!isAmendment(req)) return REQ_STATUS.INCOMPLETE;
+  return SENT_STATUSES.includes(req.status) ? REQ_STATUS.RETURNED : req.status;
+};
 
 // הפעולות המותרות לדרישה מסוימת: לפי הסטטוס, ובדרישה שאושרה - בלי מחיקה, ועם ביטול גם אחרי דחייה
 export const getRequisitionActions = (req) => {
@@ -80,8 +101,6 @@ export const computeRequisitionTotal = (lines = []) => {
   return (active.length ? active : lines).reduce((sum, l) => sum + lineAmount(l), 0);
 };
 
-const REQ_NUMBER_BASE = 180000;
-
 // --- פונקציות עזר טהורות (ללא סטייט) ---
 
 // הרכבת הדרישות מהטבלאות הנפרדות ב-data.json (כותרת / שורות / חלוקות) למבנה המקונן שהמערכת עובדת איתו
@@ -104,10 +123,13 @@ const buildSeedRequisitions = () => {
 };
 
 // דרישה מהנתונים הסטטיים שנוספה אחרי שכבר נשמרו דרישות בדפדפן - מקבלת מספר פנוי (ומזהי שורות וחלוקות בהתאם)
-const withNewId = (req, id) => ({
+const withNewId = (req, id, list = []) => ({
   ...req,
   id,
-  requisitionNumber: String(REQ_NUMBER_BASE + id - 1),
+  hadarNumber: nextHadarNumber(list),
+  requisitionNumber: req.requisitionNumber && !list.some(r => String(r.requisitionNumber) === String(req.requisitionNumber))
+    ? req.requisitionNumber
+    : (req.requisitionNumber ? nextErpNumber(list) : null),
   lines: req.lines.map(l => ({
     ...l,
     id: id * 1000 + l.lineNumber,
@@ -125,10 +147,14 @@ const loadStoredRequisitions = () => {
   if (stored) {
     const seedKey = (r) => `${r.header?.description ?? r.description}|${r.creationDate}`;
     seed.filter(r => !list.some(x => seedKey(x) === seedKey(r))).forEach(r => {
-      list = [...list, list.some(x => x.id === r.id) ? withNewId(r, getNextRequisitionId(list)) : r];
+      list = [...list, list.some(x => x.id === r.id) ? withNewId(r, getNextRequisitionId(list), list) : r];
     });
   }
-  return list.map(r => (r.status === 'Draft' ? { ...r, status: REQ_STATUS.INCOMPLETE } : r));
+  // דרישה שנשמרה לפני שנוסף מספר הד"ר - מקבלת את המזהה שלה כמספר
+  return list.map(r => {
+    const migrated = r.hadarNumber == null ? { ...r, hadarNumber: r.id } : r;
+    return migrated.status === 'Draft' ? { ...migrated, status: REQ_STATUS.INCOMPLETE } : migrated;
+  });
 };
 
 const getNextRequisitionId = (list) => (list.length > 0 ? Math.max(...list.map(r => r.id)) + 1 : 1);
@@ -136,7 +162,7 @@ const getNextRequisitionId = (list) => (list.length > 0 ? Math.max(...list.map(r
 // בניית אובייקט דרישה מלא משורות העגלה (משמש גם לדרישה חדשה וגם לעדכון דרישה קיימת)
 // preservedLines: שורות קיימות שנשמרות כמו שהן (מאושרות ומבוטלות בדרישה שאושרה), עם המזהים והמספרים שלהן,
 // כדי שהקישור להזמנות ולשריון לא ישבר. השורות החדשות ממוספרות אחריהן.
-const buildRequisition = ({ id, requisitionNumber, creationDate, headerData, lines, status, routingSteps, creatorId, actionHistory, preservedLines = [] }) => {
+const buildRequisition = ({ id, hadarNumber, requisitionNumber, creationDate, headerData, lines, status, routingSteps, creatorId, actionHistory, staging, preservedLines = [] }) => {
   const now = new Date().toISOString();
   const firstNumber = preservedLines.reduce((m, l) => Math.max(m, Number(l.lineNumber) || 0), 0);
 
@@ -178,7 +204,9 @@ const buildRequisition = ({ id, requisitionNumber, creationDate, headerData, lin
 
   return {
     id,
-    requisitionNumber: String(requisitionNumber),
+    hadarNumber: hadarNumber ?? id,
+    // מספר ה-ERP ניתן רק כשהדרישה נוצרה ב-EBS
+    requisitionNumber: requisitionNumber != null && requisitionNumber !== '' ? String(requisitionNumber) : null,
     description: headerData?.description || '',
     header: headerData || {}, // שמירת כל נתוני הכותרת לצורך שחזור בעריכה
     creationDate: creationDate || now,
@@ -188,6 +216,7 @@ const buildRequisition = ({ id, requisitionNumber, creationDate, headerData, lin
     status,
     routingSteps: routingSteps || [],
     actionHistory: actionHistory || [],
+    ...(staging ? { staging } : {}),
     lines: formattedLines
   };
 };
@@ -215,6 +244,92 @@ const requisitionLineToCartLine = (line, idx) => {
     })
   };
 };
+
+// ==========================================
+// הקונקרנט בדמו: בפועל תוכנית ב-EBS שקוראת את טבלת ה-staging. כאן הוא רץ בדפדפן,
+// רק כשהשירות requisitionStaging על נתוני הדמו (מול ה-API הסטטוסים מגיעים מהשרת והוא לא רץ כלל):
+// - אוטומטית: כמה שניות אחרי השליחה, תמיד בהצלחה (אפשר לכבות בכלי "קונקרנט (דמו)" במנהל המערכת)
+// - מהכלי במנהל המערכת: עם תוצאה לכל דרישה (הצלחה / שגיאה / הסבב לא הופעל), כולל ניסיון חוזר להפעלת סבב
+// הריצה בשני שלבים, כמו בקונקרנט: לוקח את כל מה שב"נקלט" (בעיבוד), ואחרי רגע מסיים כל רשומה
+// ==========================================
+const DEMO_CONCURRENT_KEY = 'appDemoConcurrent';
+const DEMO_CONCURRENT_DEFAULTS = { auto: true, delaySec: 4 };
+const PROCESSING_MS = 1200;
+let demoRunSeq = 0;
+
+const loadDemoConcurrent = () => {
+  try { return { ...DEMO_CONCURRENT_DEFAULTS, ...(JSON.parse(localStorage.getItem(DEMO_CONCURRENT_KEY)) || {}) }; } catch { return DEMO_CONCURRENT_DEFAULTS; }
+};
+
+// כמה זמן עד הריצה האוטומטית הבאה: delaySec שניות אחרי השליחה המוקדמת מבין הדרישות שבתור
+const msUntilDue = (queued, delaySec) => {
+  const now = Date.now();
+  const first = Math.min(...queued.map(r => Date.parse(r.staging?.submittedAt || r.lastUpdateDate) || now));
+  return Math.max(0, first + (Number(delaySec) || 0) * 1000 - now);
+};
+
+const writeRequisitions = (setRequisitions, fn) => setRequisitions(prev => {
+  const next = fn(prev);
+  localStorage.setItem('appRequisitions', JSON.stringify(next));
+  return next;
+});
+
+// outcomes / approvalOutcomes: { [requisitionId]: 'success' | 'error' | 'approvalFail' }. ברירת המחדל: הצלחה
+const runDemoConcurrent = (setRequisitions, { outcomes = {}, approvalOutcomes = {}, retryApproval = true } = {}) => new Promise(resolve => {
+  demoRunSeq += 1;
+  const requestId = demoRequestId((Date.now() % 9000) * 10 + demoRunSeq);
+  const claimed = new Set();
+  writeRequisitions(setRequisitions, prev => prev.map(r => {
+    const taken = claimRequisition(r, requestId);
+    if (taken) claimed.add(r.id);
+    return taken || r;
+  }));
+
+  setTimeout(() => {
+    const summary = { requestId, taken: 0, created: 0, errors: 0, approvalFailed: 0, approvalRetried: 0, approvalStarted: 0 };
+    const errorIds = [];
+    writeRequisitions(setRequisitions, prev => {
+      const s = { requestId, taken: claimed.size, created: 0, errors: 0, approvalFailed: 0, approvalRetried: 0, approvalStarted: 0 };
+      errorIds.length = 0;
+      // ניסיון חוזר להפעלת סבב: רק לדרישות שכבר היו "הסבב לא הופעל" לפני הריצה הזו
+      const retryIds = retryApproval ? prev.filter(canRetryApproval).map(r => r.id) : [];
+      let list = prev;
+      const put = (u) => { list = list.map(x => (x.id === u.id ? u : x)); };
+      prev.forEach(r => {
+        if (claimed.has(r.id) && r.status === LIFECYCLE.PROCESSING) {
+          const outcome = outcomes[r.id] || OUTCOMES.SUCCESS;
+          const done = finishProcessing(r, outcome, { erpNumber: nextErpNumber(list) });
+          if (!done) return;
+          put(done);
+          if (outcome === OUTCOMES.ERROR) { s.errors += 1; errorIds.push(r.id); }
+          else if (outcome === OUTCOMES.APPROVAL_FAIL) s.approvalFailed += 1;
+          else s.created += 1;
+        } else if (retryIds.includes(r.id)) {
+          const done = retryApprovalStart(r, approvalOutcomes[r.id] || OUTCOMES.SUCCESS);
+          if (!done) return;
+          put(done);
+          s.approvalRetried += 1;
+          if (done.status === REQ_STATUS.IN_PROCESS) s.approvalStarted += 1;
+        }
+      });
+      Object.assign(summary, s);
+      return list;
+    });
+    // דרישה שלא נוצרה ב-EBS - השריון שלה משתחרר (בשליחה החוזרת הוא נבדק ומשוריין מחדש)
+    setTimeout(() => {
+      errorIds.forEach(id => {
+        releaseFunds(id, { userId: null, reason: 'הדרישה לא נוצרה ב-ERP' }).then(({ releasedAmount }) => {
+          if (releasedAmount > 0) {
+            writeRequisitions(setRequisitions, prev => prev.map(r => (r.id === id
+              ? appendActions(r, [makeAction('FUNDS_RELEASE', { note: 'הדרישה לא נוצרה ב-ERP', amount: releasedAmount })])
+              : r)));
+          }
+        });
+      });
+      resolve(summary);
+    }, 0);
+  }, PROCESSING_MS);
+});
 
 export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPrompt) {
   
@@ -394,6 +509,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
   const updateCartAndSave = (updaterFn) => {
     setCartLines(prev => {
       const newCart = typeof updaterFn === 'function' ? updaterFn(prev) : updaterFn;
+      // סל ריק (שליחה, ריקון, מחיקת כל השורות) - גם סבב המאשרים שנשמר לסל נמחק
+      if (currentUser && newCart.length === 0) clearCartRouting(currentUser.id);
       if (currentUser) {
         const storedCarts = JSON.parse(localStorage.getItem('appCarts')) || {};
         storedCarts[currentUser.id] = newCart;
@@ -477,14 +594,14 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       }]
     };
     updateCartAndSave(prev => [...prev, newLine]);
-    showToast(editingRequisition ? `הפריט נוסף לדרישה ${editingRequisition.requisitionNumber}` : 'הפריט נוסף לסל בהצלחה!');
+    showToast(editingRequisition ? `הפריט נוסף לדרישה ${editingRef}` : 'הפריט נוסף לסל בהצלחה!');
   };
 
   const handleAddToCartItem = (itemId, quantity) => {
     const existingLine = cartLines.find(line => String(line.itemId) === String(itemId));
     if (existingLine) {
       updateLineQty(existingLine.id, existingLine.quantity + quantity);
-      showToast(editingRequisition ? `כמות הפריט עודכנה בדרישה ${editingRequisition.requisitionNumber}` : 'כמות הפריט עודכנה בסל בהצלחה!');
+      showToast(editingRequisition ? `כמות הפריט עודכנה בדרישה ${editingRef}` : 'כמות הפריט עודכנה בסל בהצלחה!');
     } else {
       addNewLine(itemId, quantity); 
     }
@@ -492,6 +609,70 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
 
   const handleQuickOrderItem = (itemId, quantity) => {
     handleAddToCartItem(itemId, quantity);
+    handleNavigate('checkout');
+  };
+
+  // שורת שירות מהזמנת מסגרת: תיאור, יחידה, מחיר, ספק וקניין מהמסגרת (נעולים בסל), עם הפניה למסגרת.
+  // כמו ב-EBS: PO_REQUISITION_LINES_ALL.DOCUMENT_TYPE_CODE = 'BLANKET' + BLANKET_PO_HEADER_ID / BLANKET_PO_LINE_NUM
+  const handleAddBlanketService = (entryId, quantity = 1) => {
+    const entry = findBlanketServiceItem(entryId);
+    if (!entry) return;
+    const existing = cartLines.find(l => String(l.blanketPoLineId) === String(entry.poLineId));
+    if (existing) {
+      updateLineQty(existing.id, existing.quantity + quantity);
+      showToast(editingRequisition ? `הכמות עודכנה בדרישה ${editingRef}` : 'הכמות עודכנה בסל בהצלחה!');
+      return;
+    }
+    const d = new Date(); d.setMonth(d.getMonth() + 1);
+    const newLine = {
+      id: Date.now(),
+      lineNumber: cartLines.length + 1,
+      lineType: 'שירות',
+      destinationType: 'Expense',
+      itemId: null,
+      sku: '',
+      itemDescription: entry.description,
+      quantity,
+      uom: entry.uom,
+      unitPrice: entry.price,
+      currency: entry.currency,
+      exchangeDate: '',
+      rate: 1,
+      needByDate: d.toISOString().split('T')[0],
+      inventoryOrg: null,
+      subInventory: '',
+      buyer: entry.buyerId || '',
+      requester: currentUser.id,
+      serviceApprover: currentUser.id,   // שורת שירות: המזמין הוא מאשר השירות כברירת מחדל
+      supplier: entry.supplierId,
+      documentTypeCode: 'BLANKET',
+      blanketPoHeaderId: entry.poHeaderId,
+      blanketPoLineId: entry.poLineId,
+      blanketPoNumber: entry.poNumber,
+      blanketLineNum: entry.lineNum,
+      qualityRequirement: "לא נדרשת ביקורת",
+      justification: "",
+      buyerNotes: "",
+      distributions: [{
+        id: Date.now() + 1,
+        quantity,
+        percentage: 100,
+        currency: entry.currency,
+        exchangeDate: '',
+        rate: 1,
+        functionalAmount: entry.price * quantity,
+        projectId: globalProject,
+        taskId: globalTask,
+        expenditureTypeId: globalExpType,
+        expenditureOrgId: globalExpOrg
+      }]
+    };
+    updateCartAndSave(prev => [...prev, newLine]);
+    showToast(editingRequisition ? `השירות נוסף לדרישה ${editingRef}` : 'השירות מהזמנת המסגרת נוסף לסל!');
+  };
+
+  const handleQuickOrderBlanketService = (entryId, quantity) => {
+    handleAddBlanketService(entryId, quantity);
     handleNavigate('checkout');
   };
 
@@ -538,7 +719,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       }]
     };
     updateCartAndSave(prev => [...prev, newLine]);
-    showToast(editingRequisition ? `פריט חופשי נוסף לדרישה ${editingRequisition.requisitionNumber}` : 'פריט חופשי נוסף לסל בהצלחה!');
+    showToast(editingRequisition ? `פריט חופשי נוסף לדרישה ${editingRef}` : 'פריט חופשי נוסף לסל בהצלחה!');
   };
 
   const handleQuickOrderNonCatalog = (lineData) => {
@@ -604,13 +785,16 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     ? requisitions.find(r => r.id === editingRequisitionId) || null
     : null;
 
+  // הכינוי של הדרישה שבעריכה בהודעות ("HDR-12 (180011)")
+  const editingRef = editingRequisition ? requisitionRef(editingRequisition) : '';
+
   // דרישה שאושרה בעריכה: השורות המאושרות מוצגות בסל לקריאה בלבד
   const editingLockedLines = isAmendment(editingRequisition) ? lockedLinesOf(editingRequisition) : [];
 
-  // מספר הדרישה שיוצג בכותרת ה-Checkout: המספר הקיים בעריכה, או המספר הבא בתור
+  // מספר הד"ר שיוצג בכותרת ה-Checkout: המספר הקיים בעריכה, או המספר הבא בתור
   const nextRequisitionNumber = editingRequisition
-    ? editingRequisition.requisitionNumber
-    : String(REQ_NUMBER_BASE + getNextRequisitionId(requisitions) - 1);
+    ? editingRef
+    : formatHadarNumber(nextHadarNumber(requisitions));
 
   // הוספה או עדכון של דרישה בתוך רשימה (פונקציה טהורה - מחזירה רשימה חדשה ואת הדרישה)
   const upsertRequisition = (list, { targetId, headerData, lines, status, routingSteps }) => {
@@ -619,10 +803,12 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     if (existing) {
       const common = {
         id: existing.id,
+        hadarNumber: existing.hadarNumber,
         requisitionNumber: existing.requisitionNumber,
         creationDate: existing.creationDate,
         creatorId: existing.creatorId,
         actionHistory: existing.actionHistory,
+        staging: existing.staging,
         headerData, status, routingSteps
       };
       // דרישה שאושרה: השורות המאושרות והמבוטלות נשמרות כמו שהן, והסל מכיל רק את השורות החדשות
@@ -642,7 +828,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     const newId = getNextRequisitionId(list);
     const newReq = buildRequisition({
       id: newId,
-      requisitionNumber: REQ_NUMBER_BASE + newId - 1,
+      hadarNumber: nextHadarNumber(list),
+      requisitionNumber: null,
       creatorId: currentUser.id,
       headerData, lines, status, routingSteps
     });
@@ -677,15 +864,19 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     }
     const isNew = !editingRequisitionId || !requisitions.some(r => r.id === editingRequisitionId);
     const editing = isNew ? null : requisitions.find(r => r.id === editingRequisitionId);
-    // דרישה שאושרה: שמירה בלי שליחה משאירה אותה בסטטוס שלה (הוחזרה מקניין / נדחתה), לא טיוטה
-    const finalStatus = status === REQ_STATUS.INCOMPLETE ? draftStatusFor(editing) : status;
+    // דרישה שאושרה: שמירה בלי שליחה משאירה אותה בסטטוס שלה (הוחזרה מקניין / נדחתה), לא טיוטה.
+    // שליחה: הדרישה נכתבת לטבלת ה-staging בסטטוס "נקלט", והקונקרנט יוצר אותה ב-EBS ומפעיל את הסבב
+    const isSend = status === REQ_STATUS.IN_PROCESS;
+    const finalStatus = status === REQ_STATUS.INCOMPLETE ? draftStatusFor(editing) : isSend ? REQ_STATUS.RECEIVED : status;
     if (status === REQ_STATUS.IN_PROCESS && isAmendment(editing) && finalLines.length === 0) {
       return { ok: false, message: 'יש להוסיף לפחות שורה חדשה לפני שליחה לסבב' };
     }
-    const { list, requisition } = upsertRequisition(requisitions, {
+    const upserted = upsertRequisition(requisitions, {
       targetId: editingRequisitionId,
       headerData, lines: finalLines, status: finalStatus, routingSteps
     });
+    const { list } = upserted;
+    const requisition = isSend ? queueRequisition(upserted.requisition) : upserted.requisition;
 
     const actions = [];
     if (isNew) actions.push(makeAction('CREATE', { userId: currentUser.id }));
@@ -701,6 +892,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       }
       actions.push(makeAction('SUBMIT', { userId: currentUser.id }));
       actions.push(makeAction('FUNDS_RESERVE', { userId: null, amount: funds.reservedAmount }));
+      actions.push(makeAction('QUEUED', { userId: null, note: requisition.staging?.attempt > 1 ? `ניסיון ${requisition.staging.attempt}` : '' }));
     }
     const finalReq = appendActions(requisition, actions);
     persistRequisitions(list.map(r => (r.id === finalReq.id ? finalReq : r)));
@@ -726,10 +918,10 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       return false;
     }
     persistRequisitions(requisitions.filter(r => r.id !== reqId));
-    if (req.status === REQ_STATUS.IN_PROCESS) releaseFunds(reqId, { userId: currentUser?.id, reason: 'מחיקת דרישה' });
+    if (req.status === REQ_STATUS.IN_PROCESS || req.status === REQ_STATUS.RECEIVED) releaseFunds(reqId, { userId: currentUser?.id, reason: 'מחיקת דרישה' });
     // אם מחקנו את הדרישה שבעריכה - הסל הופך לסל של דרישה חדשה
     if (editingRequisitionId === reqId) setEditingRequisitionId(null);
-    showToast(`דרישה ${req.requisitionNumber} נמחקה בהצלחה`);
+    showToast(`דרישה ${requisitionRef(req)} נמחקה בהצלחה`);
     return true;
   };
 
@@ -752,7 +944,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       lines: (r.lines || []).map(l => (isLineCancelled(l) ? l : { ...l, cancelFlag: 'Y', cancelDate: now }))
     } : r)).map(r => (r.id === reqId ? appendActions(r, [makeAction('CANCEL', { userId: currentUser?.id })]) : r)));
     releaseAndLog(reqId, 'ביטול דרישה');
-    showToast(`דרישה ${req.requisitionNumber} בוטלה`);
+    showToast(`דרישה ${requisitionRef(req)} בוטלה`);
     return true;
   };
 
@@ -784,8 +976,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     ]) : r)));
     releaseAndLog(reqId, `ביטול שורה ${line.lineNumber}`, [lineId]);
     showToast(requisitionCancelled
-      ? `כל השורות בוטלו - דרישה ${req.requisitionNumber} בוטלה`
-      : `שורה ${line.lineNumber} בדרישה ${req.requisitionNumber} בוטלה`);
+      ? `כל השורות בוטלו - דרישה ${requisitionRef(req)} בוטלה`
+      : `שורה ${line.lineNumber} בדרישה ${requisitionRef(req)} בוטלה`);
     return { requisitionCancelled };
   };
 
@@ -794,7 +986,10 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
   const startEditRequisition = (reqId, { saveCartFirst = false } = {}) => {
     const target = requisitions.find(r => r.id === reqId);
     if (!target || !canDoAction(target, 'edit')) {
-      showToast('לא ניתן לערוך דרישה בסטטוס הנוכחי');
+      // הקונקרנט כבר לקח את הדרישה (בשרת: העדכון מ"נקלט" נכשל כי הסטטוס כבר השתנה)
+      showToast(target?.status === REQ_STATUS.PROCESSING
+        ? 'הדרישה כבר בעיבוד ולא ניתן לערוך אותה עד שהעיבוד יסתיים'
+        : 'לא ניתן לערוך דרישה בסטטוס הנוכחי');
       return false;
     }
 
@@ -805,23 +1000,27 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
 
     // דרישה בסבב אישורים נמשכת חזרה לטיוטה וסבב האישורים מתאפס
     // (דרישה שאושרה חוזרת ל"הוחזרה מקניין", ומשתחרר רק השריון של השורות החדשות)
-    const isWithdraw = target.status === REQ_STATUS.IN_PROCESS;
+    // דרישה שנקלטה ועוד לא עובדה נמשכת מהתור באותה דרך (רק כל עוד היא "נקלט")
+    const fromQueue = target.status === REQ_STATUS.RECEIVED;
+    const isWithdraw = target.status === REQ_STATUS.IN_PROCESS || fromQueue;
     const amend = isAmendment(target);
     if (isWithdraw) {
       list = list.map(r => r.id === reqId
-        ? appendActions({ ...r, status: amend ? REQ_STATUS.RETURNED : REQ_STATUS.INCOMPLETE, routingSteps: amend ? r.routingSteps : [], lastUpdateDate: new Date().toISOString() }, [makeAction('WITHDRAW', { userId: currentUser?.id })])
+        ? appendActions({ ...r, status: amend ? REQ_STATUS.RETURNED : REQ_STATUS.INCOMPLETE, routingSteps: amend ? r.routingSteps : [], lastUpdateDate: new Date().toISOString() }, [makeAction(fromQueue ? 'QUEUE_WITHDRAW' : 'WITHDRAW', { userId: currentUser?.id })])
         : r
       );
     }
     persistRequisitions(list);
-    if (isWithdraw) releaseAndLog(reqId, 'משיכת הדרישה מסבב האישורים', amend ? unapprovedLineIds(target) : null);
+    if (isWithdraw) releaseAndLog(reqId, fromQueue ? 'משיכת הדרישה מהתור לפני העיבוד' : 'משיכת הדרישה מסבב האישורים', amend ? unapprovedLineIds(target) : null);
 
+    // דרישה אחרת נטענת לסל - סבב המאשרים שנערך לסל הקודם לא עובר אליה
+    if (editingRequisitionId !== reqId) clearCartRouting(currentUser?.id);
     // בדרישה שאושרה נטענות לסל רק השורות שעוד לא אושרו (השורות המאושרות מוצגות בסל לקריאה בלבד)
     updateCartAndSave(activeLines(target).filter(l => !amend || !isLineApproved(target, l)).map(requisitionLineToCartLine));
     setEditingRequisitionId(reqId);
     showToast(saveCartFirst
       ? 'הסל הקודם נשמר כטיוטה, והדרישה נטענה לעריכה'
-      : amend ? `דרישה ${target.requisitionNumber} נטענה להוספת שורות` : `דרישה ${target.requisitionNumber} נטענה לעריכה`);
+      : amend ? `דרישה ${requisitionRef(target)} נטענה להוספת שורות` : `דרישה ${requisitionRef(target)} נטענה לעריכה`);
     handleNavigate('checkout');
     return true;
   };
@@ -843,6 +1042,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       if (mode === 'saveDraft') {
         persistRequisitions(saveCartAsDraftInList(requisitions));
       }
+      clearCartRouting(currentUser?.id);   // הסל הוחלף בעותק - מתחילים סבב מברירת המחדל
       updateCartAndSave(copiedLines);
       setEditingRequisitionId(null); // עותק = דרישה חדשה
       showToast(mode === 'saveDraft' ? 'הסל הקודם נשמר כטיוטה, והדרישה הועתקה לסל' : 'הדרישה הועתקה לסל');
@@ -851,6 +1051,28 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     handleNavigate('checkout');
     return true;
   };
+
+  // ==========================================
+  // 8א. הקונקרנט (בדמו) - ראו runDemoConcurrent
+  // ==========================================
+  const [demoConcurrent, setDemoConcurrentState] = useState(loadDemoConcurrent);
+  const setDemoConcurrent = (patch) => setDemoConcurrentState(prev => {
+    const next = { ...prev, ...patch };
+    localStorage.setItem(DEMO_CONCURRENT_KEY, JSON.stringify(next));
+    return next;
+  });
+  const demoConcurrentEnabled = isDemoConcurrent();
+  const runConcurrent = (options) => (demoConcurrentEnabled ? runDemoConcurrent(setRequisitions, options) : Promise.resolve(null));
+
+  // ריצה אוטומטית: כשיש דרישות ב"נקלט", הקונקרנט רץ delaySec שניות אחרי השליחה הראשונה מביניהן.
+  // הניסיון החוזר להפעלת סבב לא אוטומטי בדמו (כדי שאפשר יהיה להציג אותו) - הוא רץ מהכלי במנהל המערכת
+  useEffect(() => {
+    if (!demoConcurrentEnabled || !demoConcurrent.auto) return undefined;
+    const queued = requisitions.filter(r => r.status === REQ_STATUS.RECEIVED);
+    if (queued.length === 0) return undefined;
+    const timer = setTimeout(() => runDemoConcurrent(setRequisitions, { retryApproval: false }), msUntilDue(queued, demoConcurrent.delaySec));
+    return () => clearTimeout(timer);
+  }, [requisitions, demoConcurrent, demoConcurrentEnabled]);
 
   // ==========================================
   // 9. סבב אישורים - פעולות המאשר
@@ -884,8 +1106,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     // דחייה: בדרישה שאושרה משתחרר רק השריון של השורות החדשות
     if (result.outcome === 'REJECTED') releaseAndLog(reqId, 'דחיית הדרישה', isAmendment(req) ? unapprovedLineIds(req) : null);
     showToast(result.outcome === 'APPROVED'
-      ? `דרישה ${req.requisitionNumber} אושרה סופית`
-      : result.outcome === 'REJECTED' ? `דרישה ${req.requisitionNumber} נדחתה והשריון שוחרר` : `אישרת את דרישה ${req.requisitionNumber}`);
+      ? `דרישה ${requisitionRef(req)} אושרה סופית`
+      : result.outcome === 'REJECTED' ? `דרישה ${requisitionRef(req)} נדחתה והשריון שוחרר` : `אישרת את דרישה ${requisitionRef(req)}`);
     return result.outcome;
   };
   const approveRequisition = (reqId, note) => decideRequisition(reqId, 'approve', note);
@@ -926,6 +1148,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     addNewLine,
     handleAddToCartItem,
     handleQuickOrderItem,
+    handleAddBlanketService,
+    handleQuickOrderBlanketService,
     addNonCatalogLine,
     handleQuickOrderNonCatalog,
     addCheckoutLine,
@@ -942,6 +1166,10 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     startEditRequisition,
     copyRequisitionToCart,
     pendingApprovals,
+    demoConcurrent,
+    demoConcurrentEnabled,
+    setDemoConcurrent,
+    runConcurrent,
     approveRequisition,
     rejectRequisition,
     resetAppData

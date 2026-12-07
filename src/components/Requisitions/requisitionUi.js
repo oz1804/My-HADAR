@@ -34,6 +34,31 @@ export const STATUS_META = {
     dot: 'bg-amber-500',
     chipActive: 'bg-amber-500 text-white'
   },
+  // מחזור החיים עד EBS (טבלת ה-staging והקונקרנט)
+  'RECEIVED': {
+    label: 'נקלט',
+    badge: 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300',
+    dot: 'bg-sky-400',
+    chipActive: 'bg-sky-600 text-white'
+  },
+  'PROCESSING': {
+    label: 'בעיבוד',
+    badge: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300',
+    dot: 'bg-indigo-500',
+    chipActive: 'bg-indigo-600 text-white'
+  },
+  'ERROR': {
+    label: 'שגיאה',
+    badge: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:ring-rose-800',
+    dot: 'bg-rose-500',
+    chipActive: 'bg-rose-600 text-white'
+  },
+  'APPROVAL NOT STARTED': {
+    label: 'נוצרה, הסבב לא הופעל',
+    badge: 'bg-orange-50 text-orange-700 ring-1 ring-orange-200 dark:bg-orange-900/30 dark:text-orange-300 dark:ring-orange-800',
+    dot: 'bg-orange-500',
+    chipActive: 'bg-orange-600 text-white'
+  },
   'CANCELLED': {
     label: 'בוטלה',
     badge: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400 line-through decoration-gray-400/60',
@@ -42,7 +67,9 @@ export const STATUS_META = {
   }
 };
 
-export const STATUS_ORDER = ['INCOMPLETE', 'IN PROCESS', 'REJECTED', 'RETURNED', 'APPROVED', 'CANCELLED'];
+export const STATUS_ORDER = ['INCOMPLETE', 'RECEIVED', 'PROCESSING', 'ERROR', 'APPROVAL NOT STARTED', 'IN PROCESS', 'REJECTED', 'RETURNED', 'APPROVED', 'CANCELLED'];
+// סטטוסי המעבר ל-EBS: השבב שלהם מוצג רק כשיש דרישות בסטטוס (רוב הזמן הם ריקים)
+export const TRANSIENT_STATUSES = ['RECEIVED', 'PROCESSING', 'ERROR', 'APPROVAL NOT STARTED'];
 
 // ==========================================
 // אייקונים (Heroicons Outline - אותה ספרייה שבה משתמשים בשאר המערכת)

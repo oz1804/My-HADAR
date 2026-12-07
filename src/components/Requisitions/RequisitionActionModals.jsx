@@ -1,6 +1,7 @@
 import { isAmendment } from '../../hooks/useAppData';
 import { useEffect } from 'react';
 import { Icon } from './RequisitionUiParts';
+import { requisitionRef } from '../../utils/requisitionNumbers';
 
 // מעטפת אחידה לכל החלונות - זהה בעיצוב לחלונות של מסך ה-Checkout
 function ModalShell({ onClose, iconName, iconClass, title, children }) {
@@ -63,7 +64,7 @@ function CartNotice({ cartCount, editingNumber }) {
 export default function RequisitionActionModals({ modal, onClose, cartCount, editingNumber, onConfirmEdit, onConfirmCopy, onConfirmDelete, onConfirmCancel, onConfirmCancelLine }) {
   if (!modal) return null;
   const { type, requisition } = modal;
-  const reqNumber = <span className="font-mono font-bold text-gray-800 dark:text-gray-200">{requisition.requisitionNumber}</span>;
+  const reqNumber = <span className="font-mono font-bold text-gray-800 dark:text-gray-200" dir="ltr">{requisitionRef(requisition)}</span>;
 
   // --- עריכה כשהסל לא ריק ---
   if (type === 'edit') {
@@ -73,10 +74,12 @@ export default function RequisitionActionModals({ modal, onClose, cartCount, edi
           כדי {isAmendment(requisition) ? 'להוסיף שורות לדרישה' : 'לערוך את דרישה'} {reqNumber} היא תיטען לסל. האם לשמור את הסל הנוכחי כטיוטה לעריכה בפעם אחרת?
         </p>
         <CartNotice cartCount={cartCount} editingNumber={editingNumber} />
-        {requisition.status === 'IN PROCESS' && (
+        {(requisition.status === 'IN PROCESS' || requisition.status === 'RECEIVED') && (
           <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 rounded-xl p-3 mb-6 flex gap-2">
             <Icon name="warning" className="w-4 h-4 shrink-0 mt-0.5" />
-            {isAmendment(requisition) ? 'הדרישה תימשך מסבב האישורים ותחזור לסטטוס "הוחזרה מקניין".' : 'הדרישה תימשך מסבב האישורים ותחזור לסטטוס טיוטה.'}
+            {requisition.status === 'RECEIVED'
+              ? (isAmendment(requisition) ? 'הדרישה תימשך מהתור לפני היצירה ב-ERP ותחזור לסטטוס "הוחזרה מקניין".' : 'הדרישה תימשך מהתור לפני היצירה ב-ERP ותחזור לסטטוס טיוטה.')
+              : (isAmendment(requisition) ? 'הדרישה תימשך מסבב האישורים ותחזור לסטטוס "הוחזרה מקניין".' : 'הדרישה תימשך מסבב האישורים ותחזור לסטטוס טיוטה.')}
           </p>
         )}
         <div className="flex flex-col gap-3">
@@ -91,9 +94,11 @@ export default function RequisitionActionModals({ modal, onClose, cartCount, edi
   // --- עריכה של דרישה בסבב אישורים (כשהסל ריק) - אישור משיכה ---
   if (type === 'withdraw') {
     return (
-      <ModalShell onClose={onClose} iconName="warning" iconClass="bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400" title="משיכת הדרישה מהסבב">
+      <ModalShell onClose={onClose} iconName="warning" iconClass="bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400" title={requisition.status === 'RECEIVED' ? 'משיכת הדרישה מהתור' : 'משיכת הדרישה מהסבב'}>
         <p className="text-gray-600 dark:text-gray-400 mb-8">
-          דרישה {reqNumber} נמצאת כרגע בסבב אישורים. עריכה תמשוך אותה מהסבב ותחזיר אותה לסטטוס {isAmendment(requisition) ? '"הוחזרה מקניין"' : 'טיוטה'}. לאחר העריכה יהיה צורך לשלוח אותה לסבב מחדש.
+          {requisition.status === 'RECEIVED'
+            ? <>דרישה {reqNumber} נקלטה וממתינה ליצירה ב-ERP. עריכה תמשוך אותה מהתור ותחזיר אותה לסטטוס {isAmendment(requisition) ? '"הוחזרה מקניין"' : 'טיוטה'}. אם העיבוד כבר התחיל, לא ניתן יהיה למשוך אותה. לאחר העריכה יהיה צורך לשלוח אותה שוב.</>
+            : <>דרישה {reqNumber} נמצאת כרגע בסבב אישורים. עריכה תמשוך אותה מהסבב ותחזיר אותה לסטטוס {isAmendment(requisition) ? '"הוחזרה מקניין"' : 'טיוטה'}. לאחר העריכה יהיה צורך לשלוח אותה לסבב מחדש.</>}
         </p>
         <div className="flex flex-col gap-3">
           <button onClick={() => onConfirmEdit(false)} className={btnPrimary}>משוך וערוך</button>

@@ -39,6 +39,7 @@ export default function Navbar({
   onOpenNonCatalog,
   pendingApprovalsCount = 0,
   isAdmin = false,
+  userRoles = [],
   showToast // <--- קבלת פונקציית ה-Toast מ-App.jsx
 }) {
   const [isDefaultsModalOpen, setIsDefaultsModalOpen] = useState(false);
@@ -83,7 +84,7 @@ export default function Navbar({
           <div className="flex items-center gap-1 sm:gap-2 lg:gap-4 shrink-0">
             {/* כלים: בדיקת פרויקטים, סטטוס פריט ב-ERP וניקר"ה (מתחת ל-lg - בתפריט) */}
             <div className="hidden lg:block shrink-0">
-              <NavTools onNavigate={handleNavigate} />
+              <NavTools onNavigate={handleNavigate} userRoles={userRoles} />
             </div>
 
             <div className="hidden lg:block w-px h-6 bg-gray-200 dark:bg-gray-700 shrink-0"></div>
@@ -174,7 +175,7 @@ export default function Navbar({
               </button>
               <KnowledgeAndProcDocs onNavigate={handleNavigate} />
               <div className="lg:hidden w-full">
-                <NavTools variant="menu" onNavigate={handleNavigate} />
+                <NavTools variant="menu" onNavigate={handleNavigate} userRoles={userRoles} />
               </div>
             </div>
 

@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
     ],
     server: {
-      // בפיתוח: כל קריאה ל-/api עוברת לשרת Next.js המקומי, כך שהממשק וה-API באותה כתובת (בלי CORS)
+      // בפיתוח: כל קריאה ל-/api עוברת לשרת ה-NestJS המקומי (שמוגדר עם app.setGlobalPrefix('api')), כך שהממשק וה-API באותה כתובת (בלי CORS)
       proxy: {
         '/api': { target: env.API_PROXY_TARGET || 'http://localhost:3000', changeOrigin: true },
       },

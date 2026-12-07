@@ -99,9 +99,24 @@ export const resolveGroupRole = (group, inventoryOrgId) => {
   return chosen ? { roleCode: chosen.roleCode, orgSpecific: !!specific } : null;
 };
 
+// משתמש פעיל בארגון (כמו FND_USER.END_DATE). מי שעזב לא נמשך מהקבוצה גם אם תפקיד ה-UMX שלו עוד פתוח
+export const isUserActive = (user, date = todayIso()) => !!user && isEffective(user, date);
+
+const assignedRoleUserIds = (roleCode, config, date) =>
+  [...new Set(config.userRoleAssignments.filter(a => a.roleCode === roleCode && isEffective(a, date)).map(a => Number(a.userId)))];
+
 export const getRoleMemberIds = (roleCode, config, date = todayIso()) =>
-  [...new Set(config.userRoleAssignments.filter(a => a.roleCode === roleCode && isEffective(a, date)).map(a => Number(a.userId)))]
-    .filter(id => config.users.some(u => u.id === id));
+  assignedRoleUserIds(roleCode, config, date).filter(id => isUserActive(config.users.find(u => same(u.id, id)), date));
+
+// "עזב" / "עזבה" לפי מגדר המשתמש
+export const leftOrgText = (user) => (user?.gender === 'female' ? 'עזבה את הארגון' : 'עזב את הארגון');
+
+// משויכים לתפקיד אבל עזבו את הארגון - לא נמשכים לסבב (מוצגים למידע)
+export const getDepartedRoleMemberIds = (roleCode, config, date = todayIso()) =>
+  assignedRoleUserIds(roleCode, config, date).filter(id => {
+    const user = config.users.find(u => same(u.id, id));
+    return user && !isUserActive(user, date);
+  });
 
 // פירוט הסיבה: אילו סיווגים בשורה הפעילו את החוק
 const ruleDetail = (rule, attrs, config) => {
@@ -150,10 +165,12 @@ export const requiredStepGroups = (config, date = todayIso()) =>
 export const isStepOfGroup = (step, groupCode) =>
   step.requiredGroupCode === groupCode || (step.kind === 'GROUP' && step.groupCode === groupCode);
 
-export const suggestKeyMemberSteps = ({ lines, headerOrg = null, requesterId, config, date = todayIso() }) => {
+// אנשי המפתח מהפרויקטים: steps - מוצעים לסבב; departed - בעלי התפקיד שעזבו את הארגון (לא נכנסים לסבב)
+const collectKeyMembers = ({ lines, headerOrg = null, requesterId, config, date = todayIso() }) => {
   const active = (lines || []).filter(isActiveLine);
   const headerAttrs = getHeaderAttributes(active);
   const steps = {};
+  const departed = {};
   config.approvalRules
     .filter(r => r.enabled !== false && isEffective(r, date) && r.action?.type === KEY_MEMBER_ACTION)
     .forEach(rule => {
@@ -170,6 +187,12 @@ export const suggestKeyMemberSteps = ({ lines, headerOrg = null, requesterId, co
           if (!project || userId == null || same(userId, requesterId)) return;
           const user = config.users.find(u => same(u.id, userId));
           if (!user) return;
+          // עובד שעזב את הארגון לא נכנס לסבב, גם כשהוא עדיין בעל התפקיד בפרויקט
+          if (!isUserActive(user, date)) {
+            const d = departed[user.id] || (departed[user.id] = { userId: user.id, name: userDisplayName(user), roleLabel: role.label, projects: [], leftText: leftOrgText(user) });
+            if (!d.projects.includes(project.projectCode)) d.projects.push(project.projectCode);
+            return;
+          }
           const key = `${rule.action.groupCode}-${userId}`;
           if (!steps[key]) {
             steps[key] = {
@@ -196,8 +219,11 @@ export const suggestKeyMemberSteps = ({ lines, headerOrg = null, requesterId, co
         });
       });
     });
-  return Object.values(steps);
+  return { steps: Object.values(steps), departed: Object.values(departed) };
 };
+
+export const suggestKeyMemberSteps = (args) => collectKeyMembers(args).steps;
+export const departedKeyMembers = (args) => collectKeyMembers(args).departed;
 
 // ==========================================
 // בניית רשימת המאשרים
@@ -221,6 +247,7 @@ export const buildApprovalList = ({ lines, headerOrg = null, headerBuyer = null,
     if (!groupSteps[key]) {
       const role = resolved ? config.umxRoles.find(r => r.code === resolved.roleCode) : null;
       const members = resolved ? getRoleMemberIds(resolved.roleCode, config, date).filter(id => !same(id, requesterId)) : [];
+      const departed = resolved ? getDepartedRoleMemberIds(resolved.roleCode, config, date) : [];
       const orgLabel = resolved?.orgSpecific ? orgName(inventoryOrgId) : '';
       groupSteps[key] = {
         id: `group-${group.code}-${resolved?.orgSpecific ? inventoryOrgId : 'default'}`,
@@ -238,6 +265,8 @@ export const buildApprovalList = ({ lines, headerOrg = null, headerBuyer = null,
         position: group.position ?? 100,
         members,
         role: members.map(id => userDisplayName(config.users.find(u => u.id === id))).join(', '),
+        // חברים בתפקיד שעזבו את הארגון - לא נמשכו לסבב
+        departedMembers: departed.map(id => userDisplayName(config.users.find(u => same(u.id, id)))),
         reasons: [],
         status: 'pending'
       };
@@ -281,8 +310,16 @@ export const buildApprovalList = ({ lines, headerOrg = null, headerBuyer = null,
     const b = config.buyers.find(x => same(x.id, bId));
     if (!b) return null;
     if (!b.userId) errors.push({ stepId: `buyer-${bId}`, message: `הקניין ${b.name} אינו משויך למשתמש במערכת. יש לפנות למנהל המערכת.` });
+    const buyerUser = b.userId ? config.users.find(u => same(u.id, b.userId)) : null;
+    if (buyerUser && !isUserActive(buyerUser, date)) errors.push({ stepId: `buyer-${bId}`, message: `הקניין ${b.name} ${leftOrgText(buyerUser)} ולא יכול לאשר. יש לבחור קניין אחר בשורות הדרישה.` });
     return { id: `buyer-${bId}`, kind: 'USER', source: 'BUYER', locked: true, userId: b.userId || null, title: 'אישור קניין', name: b.name, role: 'מדור רכש', status: 'pending' };
   }).filter(Boolean);
+
+  // עובד שעזב את הארגון לא יכול להיות בסבב, גם אם נכנס אליו בדרך אחרת (למשל סבב ישן של דרישה)
+  manualSteps.forEach(s => {
+    const user = s.kind === 'USER' && s.userId != null ? config.users.find(u => same(u.id, s.userId)) : null;
+    if (user && !isUserActive(user, date)) errors.push({ stepId: s.id, message: `${userDisplayName(user)} ${leftOrgText(user)} ולא יכול לאשר. יש להסיר אותו מהסבב.` });
+  });
 
   // --- 3. שלבים: ידניים (אחד אחרי השני) -> קבוצות לפי position -> קניינים ---
   let stage = 0;

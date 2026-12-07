@@ -27,7 +27,9 @@ export default function CheckoutLineRow({
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [wasClosedByUser, setWasClosedByUser] = useState(false);
-  const [isPriceEditable] = useState(!line?.unitPrice || line?.unitPrice === 0);
+  // שורה מהזמנת מסגרת: מחיר, מטבע וספק מהמסגרת ונעולים
+  const fromBlanket = !!line?.blanketPoHeaderId;
+  const [isPriceEditable] = useState(!fromBlanket && (!line?.unitPrice || line?.unitPrice === 0));
 
   // --- חומת מגן (Safeguard): מונע קריסה מוחלטת במידה ויש שורה ריקה ---
   // חייב להיות אחרי כל ה-hooks!
@@ -88,6 +90,11 @@ export default function CheckoutLineRow({
               >
                 {line.lineType === 'שירות' ? 'שירות · ' : ''}{line.destinationType === 'Inventory' ? 'מלאי' : 'הוצאה'}
               </span>
+              {fromBlanket && (
+                <span data-testid="line-blanket" title="מחיר, מטבע וספק נלקחים מהזמנת המסגרת" className="font-sans text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                  מסגרת <bdi dir="ltr">{line.blanketPoNumber}</bdi> · שורה {line.blanketLineNum}
+                </span>
+              )}
               {showBudgetFlag && (
                 <span className="font-sans text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">{hasBudgetBlocking ? 'סעיף תקציבי לא תקין' : 'יש לתקן את השורה'}</span>
               )}
@@ -337,7 +344,9 @@ export default function CheckoutLineRow({
                 <select 
                   value={line.currency || 'ILS'}
                   onChange={(e) => onLineFieldChange(line.id, 'currency', e.target.value)}
-                  className={`p-1.5 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${fieldToneClass(lm('currency'))}`}
+                  disabled={fromBlanket}
+                  title={fromBlanket ? 'מהזמנת המסגרת' : undefined}
+                  className={`p-1.5 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed ${fieldToneClass(lm('currency'))}`}
                 >
                   <option value="ILS">ILS (שקל חדש)</option>
                   <option value="USD">USD (דולר ארה"ב)</option>
@@ -354,7 +363,7 @@ export default function CheckoutLineRow({
                   type="date" 
                   value={line.exchangeDate || ''}
                   onChange={(e) => onLineFieldChange(line.id, 'exchangeDate', e.target.value)}
-                  disabled={line.currency === 'ILS' || !line.currency}
+                  disabled={fromBlanket || line.currency === 'ILS' || !line.currency}
                   className={`p-1.5 border rounded-lg text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-colors ${
                     line.currency === 'ILS' || !line.currency
                       ? 'bg-gray-100 border-gray-200 text-gray-400 dark:bg-gray-800/50 dark:border-gray-700/50 cursor-not-allowed' 
@@ -381,12 +390,15 @@ export default function CheckoutLineRow({
 
               <div className="flex flex-col gap-1" data-validation-field="supplier">
                 <FieldLabelRow messages={lm('supplier')}>
-                  <label className="text-[11px] font-semibold text-gray-500">ספק מומלץ</label>
+                  <label className="text-[11px] font-semibold text-gray-500">ספק מומלץ{fromBlanket && ' · מהזמנת המסגרת'}</label>
                 </FieldLabelRow>
                 <select 
                   value={line.supplier || ''} 
                   onChange={(e) => onLineFieldChange(line.id, 'supplier', e.target.value)}
-                  className={`p-1.5 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ${fieldToneClass(lm('supplier'))}`}
+                  disabled={fromBlanket}
+                  aria-label="ספק מומלץ"
+                  title={fromBlanket ? 'מהזמנת המסגרת' : undefined}
+                  className={`p-1.5 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed ${fieldToneClass(lm('supplier'))}`}
                 >
                   <option value="">לא הוגדר</option>
                   {data.suppliers?.map(s => (

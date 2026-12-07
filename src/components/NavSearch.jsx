@@ -1,9 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import data from '../data/data.json';
+import { agreementsMatching, agreementLineCount } from '../utils/blanketAgreements';
 
 export default function NavSearch({ onNavigate }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [results, setResults] = useState([]);
+  const [agreementResults, setAgreementResults] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -34,11 +36,20 @@ export default function NavSearch({ onNavigate }) {
       ).slice(0, 6); // מציג עד 6 תוצאות כדי לא להעמיס
 
       setResults(filtered);
+      setAgreementResults(agreementsMatching(val).slice(0, 3));   // הזמנות מסגרת לפי מספר
       setShowDropdown(true);
     } else {
       setResults([]);
+      setAgreementResults([]);
       setShowDropdown(false);
     }
+  };
+
+  // הזמנת מסגרת: מעבר לתוצאות החיפוש עם כל השורות שלה
+  const handleAgreementClick = (h) => {
+    setShowDropdown(false);
+    setSearchTerm('');
+    onNavigate('search-results', String(h.poNumber));
   };
 
   // שליחה לעמוד תוצאות החיפוש המלא
@@ -72,7 +83,7 @@ export default function NavSearch({ onNavigate }) {
         <input
           type="text"
           className="block w-full py-2 xl:py-3.5 ps-9 xl:ps-12 pe-16 xl:pe-24 text-[11px] xl:text-sm font-medium text-gray-900 bg-gray-50 border border-gray-200 xl:border-2 rounded-lg focus:ring-0 focus:border-blue-600 focus:bg-white dark:bg-gray-900 dark:border-gray-700 dark:placeholder-gray-400 dark:text-white dark:focus:border-blue-500 dark:focus:bg-gray-800 transition-all shadow-sm placeholder:text-gray-500"
-          placeholder='חיפוש לפי מק"ט, תיאור, יצרן או מק"ט יצרן'
+          placeholder='חיפוש לפי מק"ט, תיאור, יצרן, מק"ט יצרן או הזמנת מסגרת'
           value={searchTerm}
           onChange={handleSearchChange}
           autoComplete="off"
@@ -90,9 +101,22 @@ export default function NavSearch({ onNavigate }) {
       </form>
 
       {/* תפריט תוצאות החיפוש המהיר (Autocomplete) */}
-      {showDropdown && results.length > 0 && (
+      {showDropdown && (results.length > 0 || agreementResults.length > 0) && (
         <div className="absolute top-full mt-2 w-full min-w-[300px] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-gray-100 dark:border-gray-700 overflow-hidden z-[100] start-0">
           <ul className="divide-y divide-gray-50 dark:divide-gray-700/50">
+            {agreementResults.map((h) => (
+              <li
+                key={`bpa-${h.id}`}
+                data-testid="agreement-suggestion"
+                onClick={() => handleAgreementClick(h)}
+                className="p-3 bg-indigo-50/50 dark:bg-indigo-900/10 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 cursor-pointer transition-colors"
+              >
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm font-bold text-indigo-900 dark:text-indigo-200 truncate">הזמנת מסגרת <bdi dir="ltr">{h.poNumber}</bdi></span>
+                  <span className="text-[11px] text-indigo-700 dark:text-indigo-300 truncate">{h.description} · {agreementLineCount(h.id)} שורות</span>
+                </div>
+              </li>
+            ))}
             {results.map((item) => (
               <li 
                 key={item.id} 

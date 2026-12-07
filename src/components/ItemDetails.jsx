@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import data from '../data/data.json';
+import BlanketBadge from './common/BlanketBadge';
+import { agreementsForItem } from '../utils/blanketAgreements';
 
 export default function ItemDetails({ 
   itemId, 
@@ -101,8 +103,9 @@ export default function ItemDetails({
 
         <div className="lg:col-span-7 flex flex-col">
           <div className="flex-1">
-            <div className="mb-2">
-              <span className="inline-block px-3 py-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-xs font-bold rounded-lg mb-3">{item.manufacturer}</span>
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="inline-block px-3 py-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-xs font-bold rounded-lg">{item.manufacturer}</span>
+              <BlanketBadge item={item} className="py-1! text-xs!" />
             </div>
             <h1 className="text-3xl sm:text-4xl font-black text-gray-900 dark:text-white leading-tight mb-4">{item.description}</h1>
             
@@ -113,6 +116,13 @@ export default function ItemDetails({
               <div className="w-px bg-gray-200 dark:bg-gray-700"></div>
               <div className="flex flex-col"><span className="text-xs">יחידת מידה</span><span className="font-mono font-bold text-blue-600 dark:text-blue-400 text-base">{uomDisplay}</span></div>
             </div>
+
+            {agreementsForItem(item.id).map(a => (
+              <div key={a.poNumber} data-testid="item-agreement" className="mb-4 p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800/50 text-sm text-indigo-900 dark:text-indigo-200">
+                <span className="font-bold">הפריט כלול בהזמנת מסגרת <bdi dir="ltr">{a.poNumber}</bdi></span>
+                <span className="text-indigo-700 dark:text-indigo-300"> · {a.description} · שורה {a.lineNum}{a.supplierName && ` · ספק: ${a.supplierName}`} · מחיר במסגרת ₪{Number(a.unitPrice).toLocaleString(undefined, { minimumFractionDigits: 2 })}{a.endDate && ` · בתוקף עד ${a.endDate.split('-').reverse().join('.')}`}</span>
+              </div>
+            ))}
 
             <div className="mb-6">
               <a 

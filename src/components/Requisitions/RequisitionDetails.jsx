@@ -12,6 +12,8 @@ import { approvalDecisionContext } from '../../utils/validationScreens';
 import { useValidationRules } from '../../hooks/validationRulesContext';
 import { FieldLabelRow, FieldMessageBelow } from '../Validation/FieldMessage';
 import { fieldToneClass } from '../Validation/fieldTone';
+import RequisitionLifecyclePanel from './RequisitionLifecyclePanel';
+import { hadarLabel, erpNumberOf } from '../../utils/requisitionNumbers';
 
 const userName = (id) => {
   const u = data.users.find(x => String(x.id) === String(id));
@@ -450,10 +452,13 @@ export default function RequisitionDetails({ requisition: req, isEditing, onActi
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-2xl md:text-3xl font-black text-gray-900 dark:text-white">
-              דרישה <span className="font-mono">{req.requisitionNumber}</span>
+              דרישה <span className="font-mono" dir="ltr">{hadarLabel(req)}</span>
             </h2>
             <StatusBadge status={req.status} size="lg" />
           </div>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400" data-testid="detail-erp-number">
+            {erpNumberOf(req) ? <>מספר הדרישה ב-ERP: <span className="font-mono font-bold text-gray-700 dark:text-gray-200">{erpNumberOf(req)}</span></> : 'טרם נוצרה ב-ERP'}
+          </p>
           <p className={`mt-2 text-base ${req.description ? 'text-gray-700 dark:text-gray-300 font-medium' : 'text-gray-400 italic'}`}>
             {req.description || 'ללא תיאור'}
           </p>
@@ -503,6 +508,8 @@ export default function RequisitionDetails({ requisition: req, isEditing, onActi
           </div>
         )}
       </div>
+
+      {!isApproverView && <RequisitionLifecyclePanel req={req} />}
 
       {isApproverView && approval.steps.length > 0 && (
         <ApprovalPanel steps={approval.steps} onApprove={approval.onApprove} onReject={approval.onReject} requisition={req} />

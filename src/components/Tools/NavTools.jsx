@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import data from '../../data/data.json';
+import { toolAllowed } from '../../utils/toolAccess';
 
 // ==========================================
 // לחצן "כלים" ב-Navbar: בדיקת פרויקטים, סטטוס פריט ב-ERP והקישור לניקר"ה
@@ -28,10 +29,11 @@ const Chevron = ({ open, className }) => (
   </svg>
 );
 
-export default function NavTools({ onNavigate, variant = 'bar' }) {
+// userRoles - תפקידי ה-UMX של המשתמש: כלי עם requiredRoles מוצג רק למי שיש לו אחד מהם
+export default function NavTools({ onNavigate, variant = 'bar', userRoles = [] }) {
   const [isOpen, setIsOpen] = useState(false);
   const ref = useRef(null);
-  const tools = data.toolLinks || [];
+  const tools = (data.toolLinks || []).filter(t => toolAllowed(t, userRoles));
   const isBar = variant === 'bar';
 
   useEffect(() => {

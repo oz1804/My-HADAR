@@ -22,8 +22,11 @@ import PendingApprovals from './components/PendingApprovals';
 import AdminConsole from './components/Admin/AdminConsole';
 import ProjectCheck from './components/Tools/ProjectCheck';
 import ItemStatusCheck from './components/Tools/ItemStatusCheck';
+import RequisitionTrackingReport from './components/Tools/RequisitionTrackingReport';
+import { viewAllowed } from './utils/toolAccess';
 import { getUserRoles, hasRole, ADMIN_ROLE } from './services/umxService';
 import { API_ERROR_EVENT } from './services/apiClient';
+import { hadarLabel, requisitionRef } from './utils/requisitionNumbers';
 
 function App() {
   // סטייטים של תצוגה בלבד
@@ -42,7 +45,7 @@ function App() {
     setTimeout(() => setToast(t => ({ ...t, show: false })), tone === 'error' ? 5000 : 3000);
   };
 
-  // שגיאה בקריאה ל-API (כשהשירות עובד מול Next.js) - הודעה קופצת עם המלל שהשרת החזיר
+  // שגיאה בקריאה ל-API (כשהשירות עובד מול שרת ה-NestJS) - הודעה קופצת עם המלל שהשרת החזיר
   useEffect(() => {
     const onApiError = (e) => { if (e.detail?.message) showToast(e.detail.message, 'error'); };
     // שגיאת API שכבר הוצגה למשתמש ולא טופלה במסך - לא נרשמת שוב כשגיאה לא מטופלת
@@ -68,7 +71,7 @@ function App() {
       return prev ? `חזרה ל${prev.kind === 'RELEASE' ? 'הוראת משיכה' : 'הזמנה'} ${prev.number}` : 'חזרה';
     }
     const req = from?.payload ? appData.myRequisitions.find(r => r.id === from.payload) : null;
-    return req ? `חזרה לדרישה ${req.requisitionNumber}` : 'חזרה לרשימת הדרישות';
+    return req ? `חזרה לדרישה ${requisitionRef(req)}` : 'חזרה לרשימת הדרישות';
   };
   // אפשר לפתוח מתוך הזמנה רק דרישה של המשתמש המחובר
   const canOpenRequisition = (ref) => appData.myRequisitions.some(r => r.id === ref.id && r.creationDate === ref.creationDate);
@@ -131,10 +134,12 @@ function App() {
         onOpenNonCatalog={() => setIsNonCatalogOpen(true)}
         pendingApprovalsCount={appData.pendingApprovals.length}
         isAdmin={isAdmin}
+        userRoles={userRoles}
         showToast={showToast}
       />
       
-      <main className="p-6 max-w-7xl mx-auto pb-24">
+      {/* הדוח רחב (כ-25 עמודות) - מקבל יותר רוחב מהמסכים הרגילים */}
+      <main className={`p-6 mx-auto pb-24 ${currentView === 'req-tracking' ? 'max-w-[1800px]' : 'max-w-7xl'}`}>
         {currentView === 'home' && (
           <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-8 mt-6">
             <h2 className="text-2xl font-semibold mb-4 border-b pb-4 border-gray-100 dark:border-gray-700">לוח בקרה</h2>
@@ -150,15 +155,27 @@ function App() {
               </svg>
             </div>
             <h2 className="text-3xl font-black text-gray-900 dark:text-white mb-2">הדרישה נשלחה בהצלחה!</h2>
-            <p className="text-lg text-gray-500 dark:text-gray-400 mb-8">
-              דרישה מספר <span className="font-mono font-bold text-gray-800 dark:text-gray-200">{viewPayload.requisitionNumber}</span> הועברה לסבב אישורים.
+            {/* הדרישה נקלטה בטבלת ה-staging: הקונקרנט יוצר אותה ב-EBS ומפעיל את הסבב */}
+            <p className="text-lg text-gray-500 dark:text-gray-400 mb-2" data-testid="success-received">
+              דרישה <span className="font-mono font-bold text-gray-800 dark:text-gray-200" dir="ltr">{hadarLabel(viewPayload)}</span> נקלטה ותיווצר ב-ERP בדקות הקרובות.
             </p>
-            <button 
-              onClick={() => handleNavigate('home')}
-              className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-colors shadow-md hover:shadow-lg cursor-pointer"
-            >
-              חזרה ללוח הבקרה
-            </button>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-8">
+              כשהיא תיווצר, מספר הדרישה ב-ERP יופיע ב"הדרישות שלי" והיא תעבור לסבב אישורים. עד אז אפשר עדיין למשוך אותה לעריכה.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                onClick={() => handleNavigate('home')}
+                className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-colors shadow-md hover:shadow-lg cursor-pointer"
+              >
+                חזרה ללוח הבקרה
+              </button>
+              <button
+                onClick={() => handleNavigate('requisitions', viewPayload.id)}
+                className="px-6 py-3 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100 rounded-xl font-bold transition-colors cursor-pointer"
+              >
+                למעקב אחרי הדרישה
+              </button>
+            </div>
           </div>
         )}
 
@@ -193,7 +210,8 @@ function App() {
         )}
 
         {currentView === 'admin' && isAdmin && (
-          <AdminConsole requisitions={appData.requisitions} currentUser={currentUser} onBackToHome={() => handleNavigate('home')} />
+          <AdminConsole requisitions={appData.requisitions} currentUser={currentUser} onBackToHome={() => handleNavigate('home')}
+            demoConcurrent={appData.demoConcurrent} onChangeDemoConcurrent={appData.setDemoConcurrent} onRunConcurrent={appData.runConcurrent} />
         )}
 
         {currentView === 'purchase-order' && viewPayload && (
@@ -216,6 +234,13 @@ function App() {
         {/* כלים */}
         {currentView === 'project-check' && (
           <ProjectCheck globalOrg={appData.globalOrg} initialProjectId={viewPayload} onBack={() => handleNavigate('home')} />
+        )}
+        {currentView === 'req-tracking' && (
+          <RequisitionTrackingReport
+            allowed={viewAllowed('req-tracking', userRoles)}
+            requisitions={appData.requisitions}
+            onBack={() => handleNavigate('home')}
+          />
         )}
         {currentView === 'item-status' && (
           <ItemStatusCheck globalOrg={appData.globalOrg} initialItemId={viewPayload} onOpenItem={(id) => handleNavigate('item-details', id)} onBack={() => handleNavigate('home')} />
@@ -247,6 +272,8 @@ function App() {
             toggleFavorite={appData.toggleFavorite}
             onAddToCart={appData.handleAddToCartItem}
             onQuickOrder={appData.handleQuickOrderItem}
+            onAddBlanketService={appData.handleAddBlanketService}
+            onQuickOrderBlanketService={appData.handleQuickOrderBlanketService}
             onNavigate={handleNavigate}
             onBackToHome={() => handleNavigate('home')} 
           />

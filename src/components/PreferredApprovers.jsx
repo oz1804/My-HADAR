@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import data from '../data/data.json';
+import { isUserActive, leftOrgText } from '../utils/approvalEngine';
 
 export default function PreferredApprovers({ currentUser, onBackToHome, showToast }) {
   const [steps, setSteps] = useState([]);
@@ -87,7 +88,8 @@ export default function PreferredApprovers({ currentUser, onBackToHome, showToas
   };
 
   // סינון המשתמש הנוכחי מהרשימה כדי שלא יוכל להוסיף את עצמו לסבב
-  const availableUsers = data.users?.filter(u => String(u.id) !== String(currentUser?.id)) || [];
+  // עובד שעזב את הארגון לא יכול להיות מאשר
+  const availableUsers = data.users?.filter(u => String(u.id) !== String(currentUser?.id) && isUserActive(u)) || [];
 
   return (
     <div className="bg-white dark:bg-gray-800 rounded-3xl shadow-sm p-6 sm:p-8 mt-6 transition-colors duration-300 max-w-4xl mx-auto border border-gray-100 dark:border-gray-700" dir="rtl">
@@ -165,6 +167,11 @@ export default function PreferredApprovers({ currentUser, onBackToHome, showToas
                         <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                           {userJob}
                         </div>
+                        {userObj && !isUserActive(userObj) && (
+                          <div data-testid="preferred-departed" className="text-[11px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">
+                            {leftOrgText(userObj)} · לא ייכנס לסבב
+                          </div>
+                        )}
                       </div>
                     </div>
 

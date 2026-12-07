@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import data from '../data/data.json';
 import { StatusBadge } from './Requisitions/RequisitionUiParts';
+import { requisitionRef } from '../utils/requisitionNumbers';
 
 const LOCK_PATH = 'M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z';
 
@@ -64,7 +65,7 @@ export default function NavCart({ cartLines = [], onUpdateQty, onNavigate, editi
             {isEditing ? (
               <>
                 <span className="font-bold text-blue-800 dark:text-blue-200 min-w-0 truncate">
-                  {isAmend ? 'הוספת שורות לדרישה' : 'עריכת דרישה'} <span className="font-mono">{editingRequisition.requisitionNumber}</span>
+                  {isAmend ? 'הוספת שורות לדרישה' : 'עריכת דרישה'} <span className="font-mono" dir="ltr">{requisitionRef(editingRequisition)}</span>
                 </span>
                 <StatusBadge status={editingRequisition.status} />
               </>
@@ -79,7 +80,7 @@ export default function NavCart({ cartLines = [], onUpdateQty, onNavigate, editi
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-8 h-8 text-gray-400 dark:text-gray-500"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 0 0-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 0 0-16.536-1.84M7.5 14.25 5.106 5.272M6 20.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm12.75 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" /></svg>
               </div>
               <span className="text-base font-bold text-gray-700 dark:text-gray-300 mb-1">סל הדרישה שלך ריק</span>
-              <span className="text-sm text-gray-500 dark:text-gray-400">{isEditing ? `פריטים שתבחר מהקטלוג ייכנסו לדרישה ${editingRequisition.requisitionNumber}.` : 'פריטים שתבחר מהקטלוג יופיעו כאן.'}</span>
+              <span className="text-sm text-gray-500 dark:text-gray-400">{isEditing ? `פריטים שתבחר מהקטלוג ייכנסו לדרישה ${requisitionRef(editingRequisition)}.` : 'פריטים שתבחר מהקטלוג יופיעו כאן.'}</span>
             </div>
           ) : (
             <ul className="max-h-[340px] overflow-y-auto divide-y divide-gray-50 dark:divide-gray-700/50 custom-scrollbar">

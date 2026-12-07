@@ -1,5 +1,6 @@
 // ==========================================
-// נתיבי ה-API לכל שירות - זמניים, עד מסמך ה-endpoints לצוות Next.js.
+// נתיבי ה-API לכל שירות - זמניים, עד מסמך ה-endpoints לצוות ה-NestJS.
+// בצד השרת: app.setGlobalPrefix('api'), וכל נתיב כאן הוא Controller + Route מתחת ל-/api.
 // כשהנתיבים ייקבעו, משנים רק את הקובץ הזה.
 // זהות המשתמש נלקחת בשרת מה-session, ולכן הנתיבים לא מקבלים מזהה משתמש.
 // ==========================================
@@ -25,6 +26,16 @@ export const ENDPOINTS = {
   projectCheck: {
     search: '/projects',                                    // GET ?q=&orgId=&limit= (בלי q: הפרויקטים בארגון)
     check: (projectId) => `/projects/${seg(projectId)}/check`
+  },
+  requisitionReport: {
+    // GET -> שורות הדוח (שורה לכל שורת דרישה, במבנה של utils/requisitionReport.js).
+    // השרת בודק שהמשתמש חבר ב-UMX|HADAR_REQ_REPORT או ב-UMX|HADAR_ADMIN
+    rows: '/reports/requisition-tracking'
+  },
+  requisitionStaging: {
+    // GET -> מעקב התמיכה (utils/stagingMonitor.js): שגיאות, סבב שלא הופעל, לטיפול התמיכה, תקועות.
+    // השרת בודק שהמשתמש מנהל מערכת (UMX|HADAR_ADMIN)
+    monitor: '/requisitions/staging-monitor'
   },
   umx: {
     myRoles: '/me/roles'

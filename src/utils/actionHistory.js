@@ -13,7 +13,16 @@ export const ACTION_CODES = {
   FUNDS_RELEASE: { label: 'שחרור שריון', tone: 'amber' },
   WITHDRAW: { label: 'משיכה מסבב האישורים', tone: 'amber' },
   CANCEL: { label: 'ביטול דרישה', tone: 'gray' },
-  CANCEL_LINE: { label: 'ביטול שורה', tone: 'gray' }
+  CANCEL_LINE: { label: 'ביטול שורה', tone: 'gray' },
+  // מחזור החיים בטבלת ה-staging ובקונקרנט (ראו requisitionLifecycle.js)
+  QUEUED: { label: 'נקלט לתור היצירה ב-ERP', tone: 'blue' },
+  QUEUE_WITHDRAW: { label: 'משיכה מהתור לפני העיבוד', tone: 'amber' },
+  PROCESSING: { label: 'עיבוד בקונקרנט', tone: 'indigo' },
+  IMPORT_ERROR: { label: 'שגיאה ביצירה ב-ERP', tone: 'red' },
+  ERP_CREATED: { label: 'נוצרה ב-ERP', tone: 'emerald' },
+  APPROVAL_STARTED: { label: 'הסבב הופעל', tone: 'blue' },
+  APPROVAL_START_FAILED: { label: 'הסבב לא הופעל', tone: 'red' },
+  NEEDS_SUPPORT: { label: 'הועבר לטיפול התמיכה', tone: 'red' }
 };
 
 export const makeAction = (actionCode, { userId = null, note = '', stepTitle = '', amount = null, lineNumbers = null } = {}) => ({

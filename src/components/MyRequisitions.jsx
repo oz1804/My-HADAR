@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { canDoAction, canCancelRequisition, canCancelRequisitionLine, activeLines, isAmendment } from '../hooks/useAppData';
-import { STATUS_META, STATUS_ORDER, ACTION_META, formatMoney, formatDate } from './Requisitions/requisitionUi';
+import { STATUS_META, STATUS_ORDER, TRANSIENT_STATUSES, ACTION_META, formatMoney, formatDate } from './Requisitions/requisitionUi';
+import RequisitionNumber from './Requisitions/RequisitionNumber';
+import { requisitionRef } from '../utils/requisitionNumbers';
 import { StatusBadge, Icon } from './Requisitions/RequisitionUiParts';
 import RequisitionDetails from './Requisitions/RequisitionDetails';
 import RequisitionActionModals from './Requisitions/RequisitionActionModals';
@@ -142,7 +144,7 @@ export default function MyRequisitions({
       // הדרישה כבר פתוחה בסל - פשוט ממשיכים לעריכה בלי לדרוס שינויים
       if (req.id === editingRequisitionId && cartCount > 0) { onNavigate('checkout'); return; }
       if (cartCount > 0) { setModal({ type: 'edit', requisition: req }); return; }
-      if (req.status === 'IN PROCESS') { setModal({ type: 'withdraw', requisition: req }); return; }
+      if (req.status === 'IN PROCESS' || req.status === 'RECEIVED') { setModal({ type: 'withdraw', requisition: req }); return; }
       onStartEdit(req.id);
       return;
     }
@@ -167,7 +169,7 @@ export default function MyRequisitions({
       modal={modal}
       onClose={closeModal}
       cartCount={cartCount}
-      editingNumber={editingReq && modal && editingReq.id !== modal.requisition.id ? editingReq.requisitionNumber : null}
+      editingNumber={editingReq && modal && editingReq.id !== modal.requisition.id ? requisitionRef(editingReq) : null}
       onConfirmEdit={(saveCartFirst) => { const id = modal.requisition.id; closeModal(); onStartEdit(id, { saveCartFirst }); }}
       onConfirmCopy={(mode) => { const id = modal.requisition.id; closeModal(); onCopy(id, mode); }}
       onConfirmDelete={() => {
@@ -278,6 +280,7 @@ export default function MyRequisitions({
             {['ALL', ...STATUS_ORDER].map(s => {
               const isActive = statusFilter === s;
               const count = counts[s] || 0;
+              if (TRANSIENT_STATUSES.includes(s) && count === 0 && !isActive) return null;
               const label = s === 'ALL' ? 'הכל' : STATUS_META[s].label;
               const activeClass = s === 'ALL' ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900' : STATUS_META[s].chipActive;
               return (
@@ -346,7 +349,7 @@ export default function MyRequisitions({
                           onClick={() => handleAction('view', req)}
                           className={`group cursor-pointer transition-colors hover:bg-blue-50/40 dark:hover:bg-gray-700/40 ${req.status === 'CANCELLED' ? 'opacity-70' : ''}`}
                         >
-                          <td className="px-4 py-3.5 font-mono font-bold text-gray-900 dark:text-white whitespace-nowrap">{req.requisitionNumber}</td>
+                          <td className="px-4 py-3"><RequisitionNumber req={req} /></td>
                           <td className="px-4 py-3.5 max-w-xs">
                             <div className="flex items-center gap-2 min-w-0">
                               <span className={`truncate ${req.description ? 'font-semibold text-gray-800 dark:text-gray-200' : 'text-gray-400 italic'}`}>
@@ -387,7 +390,7 @@ export default function MyRequisitions({
                     >
                       <div className="flex justify-between items-start gap-3">
                         <div className="min-w-0">
-                          <div className="font-mono font-black text-gray-900 dark:text-white">{req.requisitionNumber}</div>
+                          <RequisitionNumber req={req} strong />
                           <div className={`text-sm mt-0.5 truncate ${req.description ? 'text-gray-700 dark:text-gray-300 font-semibold' : 'text-gray-400 italic'}`}>
                             {req.description || 'ללא תיאור'}
                           </div>

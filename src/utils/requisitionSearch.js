@@ -1,5 +1,6 @@
 import data from '../data/data.json';
 import { getDocsForRequisition } from './purchaseOrders';
+import { numberSearchText } from './requisitionNumbers';
 
 // ==========================================
 // חיפוש וסינון במסך "הדרישות שלי"
@@ -44,7 +45,8 @@ export const indexRequisition = (req) => {
   const supplierNames = supplierList.flatMap(s => [s.name, s.supplierCode]);
   const orgNames = orgIds.map(id => ORGS[id]).filter(Boolean).map(o => `${o.code} ${o.name}`);
   const fields = {
-    number: norm(req.requisitionNumber),
+    // מספר הד"ר (HDR-12) ומספר הדרישה ב-ERP
+    number: norm(numberSearchText(req)),
     po: docs.map(d => norm(d.number)),
     requester: requesterNames.map(norm),
     description: norm(req.description),

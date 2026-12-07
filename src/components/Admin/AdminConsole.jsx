@@ -4,10 +4,14 @@ import { getApprovalConfig } from '../../services/approvalConfigService';
 import { isLive } from '../../services/apiConfig';
 import { getBalances, getLedger } from '../../services/fundsService';
 import { isEffective } from '../../services/storage';
-import { ATTRIBUTES, OPERATORS, VOTING_METHODS, KEY_MEMBER_ACTION, PROJECT_ROLES, groupRoleLabel, getRoleMemberIds, userDisplayName } from '../../utils/approvalEngine';
+import { ATTRIBUTES, OPERATORS, VOTING_METHODS, KEY_MEMBER_ACTION, PROJECT_ROLES, groupRoleLabel, getRoleMemberIds, getDepartedRoleMemberIds, isUserActive, userDisplayName } from '../../utils/approvalEngine';
 import { ACTION_CODES } from '../../utils/actionHistory';
 import { Icon } from '../Requisitions/RequisitionUiParts';
 import ValidationsAdmin from './ValidationsAdmin';
+import DemoConcurrentPanel from './DemoConcurrentPanel';
+import StagingMonitorPanel from './StagingMonitorPanel';
+import { isDemoConcurrent } from '../../services/stagingMonitorService';
+import { requisitionRef } from '../../utils/requisitionNumbers';
 import { formatMoney, formatDate, formatDateTime } from '../Requisitions/requisitionUi';
 
 const TABS = [
@@ -17,7 +21,10 @@ const TABS = [
   { id: 'roles', label: 'תפקידי UMX' },
   { id: 'classes', label: 'סיווגי פריטים' },
   { id: 'funds', label: 'תקציב ושריונים' },
-  { id: 'log', label: 'יומן פעולות' }
+  { id: 'log', label: 'יומן פעולות' },
+  // מעקב התמיכה נשאר גם מול ה-API. "קונקרנט (דמו)" מוצג רק כשהשירות requisitionStaging על נתוני הדמו
+  { id: 'staging', label: 'מעקב העברה ל-EBS' },
+  { id: 'concurrent', label: 'קונקרנט (דמו)', demoOnly: true }
 ];
 
 const ORG_SOURCE = { NONE: 'ללא תלות בארגון', LINE: 'לפי ארגון המלאי של השורה', HEADER: 'לפי ארגון הכותרת' };
@@ -49,7 +56,7 @@ const orgName = (id) => {
 // ==========================================
 // מסך ניהול מערכת - קריאה בלבד בשלב זה (עריכת ההגדרות - בשלב הבא)
 // ==========================================
-export default function AdminConsole({ requisitions, currentUser, onBackToHome }) {
+export default function AdminConsole({ requisitions, currentUser, onBackToHome, demoConcurrent, onChangeDemoConcurrent, onRunConcurrent }) {
   const [tab, setTab] = useState('rules');
   const [config, setConfig] = useState(null);
   const [balances, setBalances] = useState([]);
@@ -67,8 +74,14 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
   }, [requisitions]);
 
   const allActions = useMemo(() => requisitions
-    .flatMap(r => (r.actionHistory || []).map(a => ({ ...a, requisitionNumber: r.requisitionNumber, key: `${r.id}-${a.sequence}` })))
+    .flatMap(r => (r.actionHistory || []).map(a => ({ ...a, requisitionNumber: requisitionRef(r), key: `${r.id}-${a.sequence}` })))
     .sort((a, b) => new Date(b.actionDate) - new Date(a.actionDate)), [requisitions]);
+
+  // הדרישה של שריון ביומן: HDR-12 (ומספר ה-ERP אם יש). שריון ישן בלי דרישה קיימת - המספר שנשמר בו
+  const refOfLedger = (e) => {
+    const r = requisitions.find(x => String(x.id) === String(e.requisitionId));
+    return r ? requisitionRef(r) : (e.requisitionNumber || '—');
+  };
 
   const classLabel = (code) => config?.itemClassifications.find(c => c.code === code)?.name || code;
   const conditionText = (c) => {
@@ -101,11 +114,15 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
         <Icon name="warning" className="w-4 h-4 shrink-0" />
         {tab === 'validations'
           ? (isLive('validation') ? 'הוולידציות נשמרות בשרת דרך ה-API.' : 'הוולידציות נשמרות בשלב זה בדפדפן. בחיבור ל-EBS הן יישמרו בטבלת Custom דרך ה-API.')
-          : 'חוקי הסבב, הקבוצות והשיוכים לקריאה בלבד ונטענים מ-data.json. עריכתם תתאפשר בשלב מסכי הניהול.'}
+          : tab === 'concurrent'
+            ? 'כלי לדמו בלבד. מול ה-API (requisitionStaging) הקונקרנט רץ ב-EBS, והלשונית הזו לא מוצגת.'
+            : tab === 'staging'
+              ? (isLive('requisitionStaging') ? 'המעקב נטען מטבלאות ה-staging דרך ה-API.' : 'בדמו המעקב נבנה מהדרישות שבדפדפן. מול ה-API הוא ייטען מטבלאות ה-staging.')
+            : 'חוקי הסבב, הקבוצות והשיוכים לקריאה בלבד ונטענים מ-data.json. עריכתם תתאפשר בשלב מסכי הניהול.'}
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1 mb-5 custom-scrollbar" role="tablist">
-        {TABS.map(t => (
+        {TABS.filter(t => !t.demoOnly || isDemoConcurrent()).map(t => (
           <button
             key={t.id}
             role="tab"
@@ -173,11 +190,15 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
                   <Table head={['ארגון מלאי', 'תפקיד UMX', 'חברים פעילים']}>
                     {g.roleMappings.map(m => {
                       const members = getRoleMemberIds(m.roleCode, config);
+                      const departed = getDepartedRoleMemberIds(m.roleCode, config);
                       return (
                         <tr key={`${m.inventoryOrgId}-${m.roleCode}`}>
                           <Td>{m.inventoryOrgId == null ? <span className="font-bold">ברירת מחדל</span> : orgName(m.inventoryOrgId)}</Td>
                           <Td mono className="text-xs whitespace-nowrap">{m.roleCode}</Td>
-                          <Td>{members.length ? members.map(id => userDisplayName(userById(id))).join(', ') : <span className="text-rose-600 font-bold">אין חברים פעילים</span>}</Td>
+                          <Td>
+                            {members.length ? members.map(id => userDisplayName(userById(id))).join(', ') : <span className="text-rose-600 font-bold">אין חברים פעילים</span>}
+                            {departed.length > 0 && <div className="text-xs text-gray-400 mt-0.5">לא נמשכים (עזבו את הארגון): {departed.map(id => userDisplayName(userById(id))).join(', ')}</div>}
+                          </Td>
                         </tr>
                       );
                     })}
@@ -192,7 +213,9 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
               {config.userRoleAssignments.map((a, i) => {
                 const role = config.umxRoles.find(r => r.code === a.roleCode);
                 const u = userById(a.userId);
-                const active = isEffective(a);
+                // תפקיד פתוח של משתמש שעזב את הארגון - לא פעיל בסבב (כדאי לסגור אותו ב-UMX)
+                const departed = !!u && !isUserActive(u);
+                const active = isEffective(a) && !departed;
                 return (
                   <tr key={i}>
                     <Td className="font-semibold whitespace-nowrap">{role?.name || a.roleCode}</Td>
@@ -200,7 +223,7 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
                     <Td className="whitespace-nowrap">{userDisplayName(u)} <span className="text-xs text-gray-400 font-mono">({a.userName})</span></Td>
                     <Td className="whitespace-nowrap">{formatDate(a.startDate)}</Td>
                     <Td className="whitespace-nowrap">{a.endDate ? formatDate(a.endDate) : '—'}</Td>
-                    <Td><Badge ok={active}>{active ? 'פעיל' : 'פג תוקף'}</Badge></Td>
+                    <Td><Badge ok={active}>{departed ? 'המשתמש עזב את הארגון' : active ? 'פעיל' : 'פג תוקף'}</Badge></Td>
                   </tr>
                 );
               })}
@@ -244,7 +267,7 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
                       const t = data.tasks.find(x => x.id === e.taskId);
                       return (
                         <tr key={e.id}>
-                          <Td mono>{e.requisitionNumber}</Td>
+                          <Td mono>{refOfLedger(e)}</Td>
                           <Td>{e.lineNumber}</Td>
                           <Td className="whitespace-nowrap">{t ? `${t.taskCode} - ${t.taskName}` : e.taskId}</Td>
                           <Td end className="whitespace-nowrap">{formatMoney(e.amount)}</Td>
@@ -258,6 +281,12 @@ export default function AdminConsole({ requisitions, currentUser, onBackToHome }
                 )}
               </div>
             </div>
+          )}
+
+          {tab === 'staging' && <StagingMonitorPanel requisitions={requisitions} />}
+
+          {tab === 'concurrent' && demoConcurrent && isDemoConcurrent() && (
+            <DemoConcurrentPanel requisitions={requisitions} settings={demoConcurrent} onChangeSettings={onChangeDemoConcurrent} onRun={onRunConcurrent} />
           )}
 
           {tab === 'log' && (

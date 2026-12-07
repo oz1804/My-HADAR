@@ -10,6 +10,9 @@ const withoutExpenseText = (lovText) => {
   return next;
 };
 
+// שדות שנלקחים מהזמנת המסגרת ונעולים בשורה שנוצרה ממנה
+const BLANKET_LOCKED = ['unitPrice', 'currency', 'exchangeDate', 'supplier'];
+
 export default function useCheckout({ 
   cartLines = [], 
   globalOrg, 
@@ -173,6 +176,8 @@ export default function useCheckout({
   }, [lines]);
 
   const processLineUpdate = (line, field, value) => {
+    // שורה מהזמנת מסגרת: מחיר, מטבע וספק מהמסגרת ולא משתנים
+    if (line.blanketPoHeaderId && BLANKET_LOCKED.includes(field)) return line;
     let updatedLine = { ...line, [field]: value };
     
     if (field === 'currency' || field === 'exchangeDate') {
@@ -218,6 +223,7 @@ export default function useCheckout({
       Object.keys(fieldsToApply).forEach(key => {
         const val = fieldsToApply[key];
         if (key === 'serviceApprover' && !isServiceLine(line)) return; // מאשר שירות - לשורות שירות בלבד
+        if (line.blanketPoHeaderId && BLANKET_LOCKED.includes(key)) return; // שורה מהזמנת מסגרת - ערכי המסגרת נשמרים
         if (['destinationType', 'subInventory'].includes(key) && isServiceLine(line)) return; // שורת שירות נשארת בהוצאה
         if (val !== '__MIXED__' && val !== undefined) updatedLine[key] = val;
       });
