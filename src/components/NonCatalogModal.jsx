@@ -4,6 +4,8 @@ import { runScreen, visibleMessages, messagesFor, hasBlocking } from '../utils/v
 import { nonCatalogContext } from '../utils/validationScreens';
 import { useValidationRules } from '../hooks/validationRulesContext';
 import { FieldLabelRow, FieldMessageBelow } from './Validation/FieldMessage';
+import CategoryField from './Checkout/CategoryField';
+import { GENERAL_CATEGORY_ID } from '../utils/categories';
 import { fieldToneClass, focusFirstBlocking } from './Validation/fieldTone';
 import { effectiveServiceApprover } from '../utils/lineDefaults';
 
@@ -14,6 +16,7 @@ export default function NonCatalogModal({
   onQuickOrder, 
   onSaveFavorite, // <--- הפונקציה החדשה לשמירת פריט חופשי כמועדף
   currentUser, 
+  globalOrg,       // ארגון המלאי מברירות המחדל של המשתמש
   globalDestType,
   globalSubInv,
   globalProject,   
@@ -29,6 +32,8 @@ export default function NonCatalogModal({
   const [requester, setRequester] = useState(currentUser?.id || '');
   const [lineType, setLineType] = useState('טובין');
   const [description, setDescription] = useState('');
+  // קטגוריית הרכש (חובה ליצירת הדרישה ב-ERP). ברירת המחדל - הכללית, גם בטובין וגם בשירות
+  const [categoryId, setCategoryId] = useState(GENERAL_CATEGORY_ID);
   
   // שימוש בברירת המחדל הגלובלית ליעד הדרישה
   const [destinationType, setDestinationType] = useState(globalDestType || 'Expense');
@@ -45,7 +50,7 @@ export default function NonCatalogModal({
   const [buyer, setBuyer] = useState('');
   
   // תוספת שדות ארגון מלאי ומחסן
-  const [inventoryOrg, setInventoryOrg] = useState('');
+  const [inventoryOrg, setInventoryOrg] = useState(globalOrg || '');
   
   // אתחול המחסן מההגדרות הגלובליות רק אם היעד הוא מלאי!
   const [subInventory, setSubInventory] = useState(
@@ -67,9 +72,9 @@ export default function NonCatalogModal({
     }
   }, [lineType]);
 
-  // --- לוגיקה אוטומטית: איפוס מחסן כשמשנים ארגון מלאי ---
+  // --- לוגיקה אוטומטית: איפוס מחסן כשמשנים ארגון מלאי (רק אם המחסן לא שייך לארגון החדש) ---
   useEffect(() => {
-    setSubInventory('');
+    setSubInventory(prev => (prev && (data.subInventories || []).some(s => s.code === prev && String(s.inventoryOrgId) === String(inventoryOrg)) ? prev : ''));
   }, [inventoryOrg]);
 
   // --- לוגיקה אוטומטית: שליפת שער חליפין ברירת מחדל בעת שינוי מטבע ---
@@ -109,8 +114,11 @@ export default function NonCatalogModal({
       setStep('choose');
       setLineType('טובין');
       setDescription('');
+      setCategoryId(GENERAL_CATEGORY_ID);
       setDestinationType(globalDestType || 'Expense');
-      setInventoryOrg('');
+      // ברירות המחדל של המשתמש: ארגון המלאי, והמשתמש עצמו כמזמין (ובשורת שירות - כמאשר השירות)
+      setRequester(currentUser?.id || '');
+      setInventoryOrg(globalOrg || '');
       setSubInventory((globalDestType === 'Inventory' && globalSubInv) ? globalSubInv : '');
       setUom('EA');
       setUnitPrice('');
@@ -124,7 +132,7 @@ export default function NonCatalogModal({
       setErrorMessage(''); 
       setAttempted(false);
     }
-  }, [isOpen, globalDestType, globalSubInv]);
+  }, [isOpen, globalOrg, globalDestType, globalSubInv, currentUser?.id]);
 
   if (!isOpen) return null;
 
@@ -140,7 +148,7 @@ export default function NonCatalogModal({
 
   // --- ולידציות המסך (מוגדרות במסך ניהול המערכת) ---
   const allMessages = runScreen('NON_CATALOG', nonCatalogContext({
-    lineType, requester, description, destinationType, inventoryOrg, subInventory, uom,
+    lineType, requester, description, categoryId, destinationType, inventoryOrg, subInventory, uom,
     quantity, unitPrice, currency, exchangeDate, rate, serviceApprover, buyer
   }), rules);
   const messages = visibleMessages(allMessages, attempted);
@@ -162,6 +170,7 @@ export default function NonCatalogModal({
     requester,
     lineType,
     description,
+    categoryId: categoryId || null,
     destinationType,
     inventoryOrg: inventoryOrg ? Number(inventoryOrg) : null,
     subInventory: destinationType === 'Inventory' ? subInventory : null,
@@ -223,7 +232,7 @@ export default function NonCatalogModal({
             </svg>
             הוספת פריט חופשי ללא מק"ט
           </h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors cursor-pointer p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700">
+          <button onClick={onClose} aria-label="סגור" className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors cursor-pointer p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
         </div>
@@ -325,6 +334,14 @@ export default function NonCatalogModal({
                 className={`w-full p-3 border rounded-xl text-sm transition-all outline-none resize-none border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/50 focus:ring-2 focus:ring-blue-500 ${fieldToneClass(nm('description'))}`}
               ></textarea>
               <FieldMessageBelow messages={nm('description')} />
+            </div>
+
+            <div className="md:col-span-2" data-validation-field="categoryId">
+              <FieldLabelRow messages={nm('categoryId')}>
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">קטגוריה <span className="text-red-500">*</span></label>
+              </FieldLabelRow>
+              <CategoryField value={categoryId} onChange={(v) => { setCategoryId(v); clearError('categoryId'); }} size="md" toneClass={fieldToneClass(nm('categoryId'))} />
+              <FieldMessageBelow messages={nm('categoryId')} />
             </div>
 
             {/* בלוק יעד דרישה, ארגון מלאי ומחסן */}

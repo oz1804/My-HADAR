@@ -5,7 +5,7 @@ import { getBudgetMessages } from '../../utils/budgetValidation';
 import { runScreen, visibleMessages, messagesFor, hasBlocking } from '../../utils/validationEngine';
 import { bulkEditContext } from '../../utils/validationScreens';
 import { useValidationRules } from '../../hooks/validationRulesContext';
-import { FieldMessageBelow, FieldMessageSide } from '../Validation/FieldMessage';
+import { FieldMessageBelow} from '../Validation/FieldMessage';
 import { focusFirstBlocking } from '../Validation/fieldTone';
 import { effectiveDestination, isServiceLine } from '../../utils/lineDefaults';
 import { projectChoices, orgCode, joinHe, PROJECT_NOT_IN_ORG_RULE_ID } from '../../utils/projectOrgs';
@@ -363,7 +363,6 @@ export default function BulkEditForm({
           <h5 className="font-extrabold text-sm text-blue-900 dark:text-blue-300 flex items-center gap-2">
             חלוקה תקציבית (לכלל השורות הנבחרות)
           </h5>
-          <FieldMessageSide messages={sectionMessages} />
         </div>
         <FieldMessageBelow messages={sectionMessages} className="-mt-1 mb-3" />
         

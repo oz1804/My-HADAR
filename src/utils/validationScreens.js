@@ -1,6 +1,7 @@
 import data from '../data/data.json';
 import { todayIso } from '../services/storage';
 import { requiredStepGroups, isStepOfGroup, isGroupMember, groupRoleLabel } from './approvalEngine';
+import { CATEGORIES, categoryStatus as catStatus, categoryLabel } from './categories';
 
 // ==========================================
 // מסכים ושדות שאפשר להגדיר עליהם ולידציות
@@ -67,6 +68,8 @@ const OPTIONS = {
   tasks: () => (data.tasks || []).map(t => ({ value: t.id, label: `${t.taskCode} - ${t.taskName}` })),
   expTypes: () => (data.expenditureTypes || []).map(e => ({ value: e.id, label: `${e.expenditureTypeCode} - ${e.name}` })),
   expOrgs: () => (data.expenditureOrganizations || []).map(o => ({ value: o.id, label: o.name })),
+  categories: () => CATEGORIES.map(c => ({ value: c.id, label: `${c.code} - ${c.description}` })),
+  categoryStatus: [{ value: 'EMPTY', label: 'ריק' }, { value: 'INACTIVE', label: 'לא פעילה' }, { value: 'VALID', label: 'תקינה' }],
   decision: [{ value: 'APPROVE', label: 'אישור' }, { value: 'REJECT', label: 'דחייה' }]
 };
 
@@ -148,6 +151,8 @@ export const VALIDATION_SCREENS = {
       currency: F.currency,
       exchangeDate: { label: 'תאריך שערוך', type: 'date' },
       supplier: { label: 'ספק מומלץ', type: 'enum', options: OPTIONS.suppliers },
+      categoryId: { label: 'קטגוריה', type: 'enum', options: OPTIONS.categories },
+      categoryStatus: { label: 'מצב הקטגוריה', type: 'enum', options: OPTIONS.categoryStatus, target: false },
       qualityRequirement: { label: 'דרישות איכות', type: 'enum', options: OPTIONS.quality },
       requester: F.requester,
       serviceApprover: F.serviceApprover,
@@ -160,8 +165,8 @@ export const VALIDATION_SCREENS = {
       distQuantityBalanced: { label: 'כמות החלוקות שווה לכמות השורה', type: 'enum', options: yesNo, target: false },
       requisitionTotal: { label: 'סכום הדרישה (₪)', type: 'number', target: false }
     },
-    placeholders: { lineNumber: 'מספר שורה', item: 'תיאור הפריט', amount: 'סכום השורה', needByDate: 'תאריך נדרש', allocated: 'כמות שחולקה', quantity: 'כמות', total: 'סכום הדרישה' },
-    sample: { lineNumber: 1, item: 'מסך מחשב 27 אינץ\'', amount: '₪12,500.00', needByDate: '01.12.2026', allocated: 3, quantity: 4, total: '₪125,000.00' }
+    placeholders: { category: 'הקטגוריה', lineNumber: 'מספר שורה', item: 'תיאור הפריט', amount: 'סכום השורה', needByDate: 'תאריך נדרש', allocated: 'כמות שחולקה', quantity: 'כמות', total: 'סכום הדרישה' },
+    sample: { category: 'IT.LEGACY - ציוד מחשוב ישן', lineNumber: 1, item: 'מסך מחשב 27 אינץ\'', amount: '₪12,500.00', needByDate: '01.12.2026', allocated: 3, quantity: 4, total: '₪125,000.00' }
   },
   BUDGET: {
     label: 'סעיף תקציבי (חלוקה תקציבית)',
@@ -194,6 +199,8 @@ export const VALIDATION_SCREENS = {
       lineType: F.lineType,
       requester: F.requester,
       description: { label: 'תיאור הפריט / השירות', type: 'text' },
+      categoryId: { label: 'קטגוריה', type: 'enum', options: OPTIONS.categories },
+      categoryStatus: { label: 'מצב הקטגוריה', type: 'enum', options: OPTIONS.categoryStatus, target: false },
       destinationType: F.destinationType,
       inventoryOrg: F.inventoryOrg,
       subInventory: F.subInventory,
@@ -408,6 +415,9 @@ export const lineContext = (line, { lines = [], day = todayIso() } = {}) => {
       currency: line.currency || 'ILS',
       exchangeDate: line.exchangeDate || '',
       supplier: num(line.supplier),
+      categoryId: num(line.categoryId),
+      // קטגוריה שלא נמצאה ברשימה נחשבת חסרה
+      categoryStatus: catStatus(line.categoryId, day) === 'NOT_FOUND' ? 'EMPTY' : catStatus(line.categoryId, day),
       qualityRequirement: line.qualityRequirement || '',
       requester: num(line.requester),
       serviceApprover: num(line.serviceApprover),
@@ -421,6 +431,7 @@ export const lineContext = (line, { lines = [], day = todayIso() } = {}) => {
       requisitionTotal: requisitionTotal(lines)
     },
     vars: {
+      category: categoryLabel(line.categoryId),
       lineNumber: line.lineNumber,
       item: line.itemDescription || line.sku || '',
       amount: money(amount),
@@ -441,6 +452,8 @@ export const nonCatalogContext = (form) => ({
     lineType: form.lineType || '',
     requester: num(form.requester),
     description: form.description || '',
+    categoryId: num(form.categoryId),
+    categoryStatus: catStatus(form.categoryId),
     destinationType: form.destinationType || '',
     inventoryOrg: num(form.inventoryOrg),
     subInventory: form.subInventory || '',

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import data from '../data/data.json';
 import BlanketBadge from './common/BlanketBadge';
+import { categoryLabel } from '../utils/categories';
 import { agreementsForItem } from '../utils/blanketAgreements';
 
 export default function ItemDetails({ 
@@ -115,6 +116,8 @@ export default function ItemDetails({
               <div className="flex flex-col"><span className="text-xs">מק"ט יצרן</span><span className="font-mono font-bold text-gray-900 dark:text-white text-base">{item.manufacturerSku}</span></div>
               <div className="w-px bg-gray-200 dark:bg-gray-700"></div>
               <div className="flex flex-col"><span className="text-xs">יחידת מידה</span><span className="font-mono font-bold text-blue-600 dark:text-blue-400 text-base">{uomDisplay}</span></div>
+              <div className="w-px bg-gray-200 dark:bg-gray-700"></div>
+              <div className="flex flex-col" data-testid="item-category"><span className="text-xs">קטגוריה</span><span className="font-bold text-gray-900 dark:text-white text-base">{categoryLabel(item.categoryId) || '—'}</span></div>
             </div>
 
             {agreementsForItem(item.id).map(a => (

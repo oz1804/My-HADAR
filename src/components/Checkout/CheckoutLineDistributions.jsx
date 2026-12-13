@@ -1,7 +1,7 @@
 import React from 'react';
 import CheckoutLineDistributionRow from './CheckoutLineDistributionRow';
 import { messagesFor } from '../../utils/validationEngine';
-import { FieldMessageSide, FieldMessageBelow } from '../Validation/FieldMessage';
+import { FieldMessageBelow } from '../Validation/FieldMessage';
 
 export default function CheckoutLineDistributions({ 
   line, 
@@ -38,7 +38,6 @@ export default function CheckoutLineDistributions({
             חולק: {totalAllocated} / {line.quantity}
           </div>
           <span data-validation-field="distributions" className="contents">
-            <FieldMessageSide messages={sectionMessages} />
           </span>
         </div>
 

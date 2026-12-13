@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import NavbarLogo from './NavbarLogo';
 import NavOrg from './NavOrg';
 import NavSearch from './NavSearch';
@@ -45,6 +45,22 @@ export default function Navbar({
   const [isDefaultsModalOpen, setIsDefaultsModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
+  // גובה הסרגל העליון (משתנה לפי רוחב המסך) - סרגל הצד נצמד מתחתיו
+  const headerRef = useRef(null);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const update = () => {
+      // הסרגל הפנימי בלבד (בלי תפריט ההמבורגר כשהוא פתוח)
+      const bar = el.firstElementChild;
+      document.documentElement.style.setProperty('--hadar-header-h', `${Math.round((bar || el).getBoundingClientRect().height)}px`);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const handleNavigate = (path, payload = null) => {
     onNavigate(path, payload);
     setIsMobileMenuOpen(false);
@@ -52,7 +68,7 @@ export default function Navbar({
 
   return (
     <>
-      <header className="sticky top-0 z-50 bg-white dark:bg-gray-800 shadow-md border-b border-gray-100 dark:border-gray-700 transition-colors duration-300">
+      <header ref={headerRef} className="sticky top-0 z-50 bg-white dark:bg-gray-800 shadow-md border-b border-gray-100 dark:border-gray-700 transition-colors duration-300">
         
         <div className="px-2 sm:px-4 md:px-6 py-2 md:py-4 flex items-center justify-between gap-1 sm:gap-2 md:gap-4 w-full flex-nowrap">
 
@@ -74,20 +90,12 @@ export default function Navbar({
                 <NavNonCatalogBtn onOpenModal={onOpenNonCatalog} />
               </div>
 
-              <div className="hidden min-[1800px]:flex items-center gap-4 shrink-0 ms-2">
-                 <NavUserReq onNavigate={() => handleNavigate('requisitions')} />
-                 <KnowledgeAndProcDocs onNavigate={handleNavigate} />
-              </div>
+              {/* "הדרישות שלי" ו"ידע ומסמכי רכש" עברו לסרגל הצד (Sidebar) */}
             </div>
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 lg:gap-4 shrink-0">
-            {/* כלים: בדיקת פרויקטים, סטטוס פריט ב-ERP וניקר"ה (מתחת ל-lg - בתפריט) */}
-            <div className="hidden lg:block shrink-0">
-              <NavTools onNavigate={handleNavigate} userRoles={userRoles} />
-            </div>
-
-            <div className="hidden lg:block w-px h-6 bg-gray-200 dark:bg-gray-700 shrink-0"></div>
+            {/* "כלים" עבר לסרגל הצד (Sidebar); מתחת ל-lg - בתפריט ההמבורגר */}
 
  <div className="hidden sm:block shrink-0">
               <NavApprovals onNavigate={() => handleNavigate('approvals')} count={pendingApprovalsCount} />
@@ -123,7 +131,7 @@ export default function Navbar({
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               aria-label={pendingApprovalsCount > 0 ? `תפריט - ${pendingApprovalsCount} אישורים ממתינים` : 'תפריט'}
-              className="relative min-[1800px]:hidden flex items-center justify-center p-1 sm:p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors focus:outline-none cursor-pointer shrink-0"
+              className="relative 2xl:hidden flex items-center justify-center p-1 sm:p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors focus:outline-none cursor-pointer shrink-0"
             >
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5 sm:w-6 sm:h-6">
                 {isMobileMenuOpen ? (
@@ -139,7 +147,7 @@ export default function Navbar({
         </div>
 
         <div
-          className={`min-[1800px]:hidden w-full bg-white dark:bg-gray-800 transition-all duration-300 overflow-hidden shadow-inner ${
+          className={`2xl:hidden w-full bg-white dark:bg-gray-800 transition-all duration-300 overflow-hidden shadow-inner ${
             isMobileMenuOpen ? 'max-h-[750px] border-t border-gray-100 dark:border-gray-700' : 'max-h-0'
           }`}
         >
@@ -161,8 +169,11 @@ export default function Navbar({
             </div>
 
             <div className="flex flex-col items-start gap-4">
-              <div className="2xl:hidden w-full h-px bg-gray-100 dark:bg-gray-700"></div>
-              <NavUserReq onNavigate={() => handleNavigate('requisitions')} />
+              <div className="lg:hidden w-full h-px bg-gray-100 dark:bg-gray-700"></div>
+              {/* מתחת ל-lg אין סרגל צד - "הדרישות שלי" כאן */}
+              <div className="lg:hidden">
+                <NavUserReq onNavigate={() => handleNavigate('requisitions')} />
+              </div>
               <div className="sm:hidden">
                 <NavApprovals variant="row" onNavigate={() => handleNavigate('approvals')} count={pendingApprovalsCount} />
               </div>
@@ -173,7 +184,10 @@ export default function Navbar({
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
                 <span className="underline-offset-4 group-hover:underline whitespace-nowrap">פריט ללא מק"ט</span>
               </button>
-              <KnowledgeAndProcDocs onNavigate={handleNavigate} />
+              {/* מתחת ל-lg אין סרגל צד - "ידע ומסמכי רכש" כאן, כתפריט נפתח */}
+              <div className="lg:hidden w-full">
+                <KnowledgeAndProcDocs onNavigate={handleNavigate} />
+              </div>
               <div className="lg:hidden w-full">
                 <NavTools variant="menu" onNavigate={handleNavigate} userRoles={userRoles} />
               </div>

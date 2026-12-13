@@ -10,7 +10,7 @@ import {
   isRuleActive, validateRuleDefinition
 } from '../../utils/validationEngine';
 import { VALIDATION_SCREENS, getField, fieldOptions, isTargetField } from '../../utils/validationScreens';
-import { SeverityIcon, FieldMessageSide, FieldMessageBelow } from '../Validation/FieldMessage';
+import { SeverityIcon, FieldMessageBelow } from '../Validation/FieldMessage';
 import { Icon } from '../Requisitions/RequisitionUiParts';
 import { formatDate, formatDateTime } from '../Requisitions/requisitionUi';
 
@@ -109,21 +109,11 @@ function MessagePreview({ draft }) {
       {msg.length === 0 ? (
         <p className="text-xs text-gray-400">ההודעה תוצג כאן.</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-3">
-          <div className={box}>
-            <div className="text-[10px] font-black text-gray-400 uppercase tracking-wider mb-2">במחשב · ליד השדה</div>
-            <div className="flex items-start justify-between gap-2 min-w-0">
-              <span className="text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">{fieldLabel}</span>
-              <FieldMessageSide messages={msg} force />
-            </div>
-            <div className={fakeInput} />
-          </div>
-          <div className={`${box} max-w-xs`}>
-            <div className="text-[10px] font-black text-gray-400 uppercase tracking-wider mb-2">בנייד · מתחת לשדה</div>
-            <span className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">{fieldLabel}</span>
-            <div className={fakeInput} />
-            <FieldMessageBelow messages={msg} force />
-          </div>
+        <div className={`${box} max-w-md`}>
+          <div className="text-[10px] font-black text-gray-400 uppercase tracking-wider mb-2">מתחת לשדה (בכל רוחב מסך)</div>
+          <span className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">{fieldLabel}</span>
+          <div className={fakeInput} />
+          <FieldMessageBelow messages={msg} />
         </div>
       )}
     </div>

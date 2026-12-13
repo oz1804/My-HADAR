@@ -239,6 +239,7 @@ export default function Checkout({
           isBudgetMixed={isBudgetMixed}
           headerOrg={headerOrg}
           globalDestType={globalDestType} 
+          globalOrg={globalOrg}
           globalSubInv={globalSubInv} 
           globalProject={globalProject} // <--- העברה למטה ל-CheckoutLines
           globalTask={globalTask}       // <--- העברה למטה ל-CheckoutLines

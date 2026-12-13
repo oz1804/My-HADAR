@@ -33,6 +33,7 @@ export default function CheckoutLines({
   headerBuyer = '',
   headerRequester = '',
   globalDestType, 
+  globalOrg = '',  // ארגון המלאי מברירות המחדל של המשתמש (להוספה המהירה)
   globalSubInv,
   globalProject,   // <--- קבלת הפרויקט מ-Checkout
   globalTask,      // <--- קבלת המשימה מ-Checkout
@@ -157,6 +158,7 @@ export default function CheckoutLines({
               headerBuyer={headerBuyer} 
               headerRequester={headerRequester} 
               globalDestType={globalDestType} 
+              globalOrg={globalOrg}
               globalSubInv={globalSubInv} 
               globalProject={globalProject}   // <--- העברה לטופס
               globalTask={globalTask}         // <--- העברה לטופס
@@ -351,6 +353,7 @@ export default function CheckoutLines({
               headerBuyer={headerBuyer} 
               headerRequester={headerRequester} 
               globalDestType={globalDestType} 
+              globalOrg={globalOrg}
               globalSubInv={globalSubInv} 
               globalProject={globalProject}   // <--- העברה לטופס
               globalTask={globalTask}         // <--- העברה לטופס

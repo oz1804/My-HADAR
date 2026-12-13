@@ -20,6 +20,7 @@ import NonCatalogModal from './components/NonCatalogModal';
 import WelcomeModal from './components/WelcomeModal'; 
 import PendingApprovals from './components/PendingApprovals';
 import AdminConsole from './components/Admin/AdminConsole';
+import Sidebar from './components/Sidebar';
 import ProjectCheck from './components/Tools/ProjectCheck';
 import ItemStatusCheck from './components/Tools/ItemStatusCheck';
 import RequisitionTrackingReport from './components/Tools/RequisitionTrackingReport';
@@ -138,8 +139,12 @@ function App() {
         showToast={showToast}
       />
       
+      {/* סרגל הצד (מחשב) ליד התוכן */}
+      <div className="flex items-start">
+      <Sidebar currentView={currentView} onNavigate={handleNavigate} userRoles={userRoles} />
+
       {/* הדוח רחב (כ-25 עמודות) - מקבל יותר רוחב מהמסכים הרגילים */}
-      <main className={`p-6 mx-auto pb-24 ${currentView === 'req-tracking' ? 'max-w-[1800px]' : 'max-w-7xl'}`}>
+      <main className={`flex-1 min-w-0 p-6 mx-auto pb-24 ${currentView === 'req-tracking' ? 'max-w-[1800px]' : 'max-w-7xl'}`}>
         {currentView === 'home' && (
           <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-8 mt-6">
             <h2 className="text-2xl font-semibold mb-4 border-b pb-4 border-gray-100 dark:border-gray-700">לוח בקרה</h2>
@@ -313,13 +318,15 @@ function App() {
             onCancelLockedLine={appData.cancelRequisitionLine}
             onAddLineToCart={appData.addCheckoutLine}
           />
-        )}
+)}
       </main>
+      </div>
 
       <NonCatalogModal 
         isOpen={isNonCatalogOpen}
         onClose={() => setIsNonCatalogOpen(false)}
         currentUser={currentUser}
+        globalOrg={appData.globalOrg}
         globalDestType={appData.globalDestType} 
         globalSubInv={appData.globalSubInv}
         globalProject={appData.globalProject}

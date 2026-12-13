@@ -1,10 +1,8 @@
-import { SEVERITIES } from '../../utils/validationEngine';
 import { SEVERITY_TEXT } from './fieldTone';
 
 // ==========================================
-// הודעות ולידציה ליד שדה
-// מחשב (מרוחב md ומעלה): ליד השדה, בשורת התווית שלו - אייקון ותחילת ההודעה, והנוסח המלא במעבר עכבר / פוקוס
-// נייד: מתחת לשדה, בנוסח מלא
+// הודעות ולידציה של שדה: תמיד מתחת לשדה, בנוסח מלא, בכל רוחב מסך
+// (שורת התווית מציגה רק את התווית)
 // ==========================================
 
 const ICONS = {
@@ -22,44 +20,12 @@ export function SeverityIcon({ severity, className = 'w-4 h-4' }) {
   );
 }
 
-// מחשב: ליד השדה (בשורת התווית). compact = אייקון בלבד (לשדות צרים). force = להציג בכל רוחב (תצוגה מקדימה)
-export function FieldMessageSide({ messages = [], compact = false, className = '', force = false }) {
-  if (!messages.length) return null;
-  const first = messages[0];
-  const label = messages.map(m => `${SEVERITIES[m.severity].short}: ${m.message}`).join('\n');
-  return (
-    <span
-      tabIndex={0}
-      aria-label={label}
-      data-testid="field-message-side"
-      data-validation-severity={first.severity}
-      className={`group/fm relative ${force ? 'inline-flex' : 'hidden md:inline-flex'} items-center gap-1 min-w-0 text-[11px] font-bold leading-tight outline-none rounded focus-visible:ring-2 focus-visible:ring-blue-400 cursor-help ${SEVERITY_TEXT[first.severity]} ${className}`}
-    >
-      <SeverityIcon severity={first.severity} className="w-3.5 h-3.5 shrink-0" />
-      {!compact && <span className="truncate">{first.message}</span>}
-      {messages.length > 1 && <span className="shrink-0 px-1 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-[10px]">+{messages.length - 1}</span>}
-      <span
-        role="tooltip"
-        className="pointer-events-none invisible opacity-0 group-hover/fm:visible group-hover/fm:opacity-100 group-focus/fm:visible group-focus/fm:opacity-100 transition-opacity absolute z-50 bottom-full mb-1.5 end-0 w-72 max-w-[min(18rem,80vw)] p-2.5 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-xl text-start"
-      >
-        <span className="flex flex-col gap-1.5">
-          {messages.map(m => (
-            <span key={m.key} className={`flex items-start gap-1.5 text-xs font-semibold leading-snug whitespace-normal ${SEVERITY_TEXT[m.severity]}`}>
-              <SeverityIcon severity={m.severity} className="w-3.5 h-3.5 shrink-0 mt-px" />
-              <span>{m.message}</span>
-            </span>
-          ))}
-        </span>
-      </span>
-    </span>
-  );
-}
-
-// נייד: מתחת לשדה
+// מתחת לשדה (force נשאר לתאימות, ההודעה מוצגת בכל מקרה)
+// eslint-disable-next-line no-unused-vars
 export function FieldMessageBelow({ messages = [], className = '', force = false }) {
   if (!messages.length) return null;
   return (
-    <ul className={`${force ? '' : 'md:hidden'} mt-1.5 space-y-1 ${className}`} data-testid="field-message-below">
+    <ul className={`mt-1.5 space-y-1 ${className}`} data-testid="field-message-below">
       {messages.map(m => (
         <li
           key={m.key}
@@ -75,12 +41,13 @@ export function FieldMessageBelow({ messages = [], className = '', force = false
   );
 }
 
-// שורת התווית של שדה: התווית מימין וההודעה (במחשב) משמאל
+// שורת התווית של שדה: רק התווית. ההודעות מוצגות מתחת לשדה (FieldMessageBelow).
+// messages ו-compact נשארים בחתימה לתאימות עם הקריאות הקיימות
+// eslint-disable-next-line no-unused-vars
 export function FieldLabelRow({ messages = [], compact = false, className = '', children }) {
   return (
     <div className={`flex items-start justify-between gap-2 min-w-0 ${className}`}>
       {children}
-      <FieldMessageSide messages={messages} compact={compact} className="mt-px" />
     </div>
   );
 }

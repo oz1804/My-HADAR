@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import data from '../../data/data.json';
+import { isCategoryLocked } from '../../utils/categories';
 import { withServiceApproverDefault, withoutGoodsApprover, headerServiceApproverOf, isServiceLine } from '../../utils/lineDefaults';
 
 // טקסט חופשי שהוקלד לסוג הוצאה / יחידה מממנת - לא רלוונטי בשורת מלאי
@@ -11,7 +12,7 @@ const withoutExpenseText = (lovText) => {
 };
 
 // שדות שנלקחים מהזמנת המסגרת ונעולים בשורה שנוצרה ממנה
-const BLANKET_LOCKED = ['unitPrice', 'currency', 'exchangeDate', 'supplier'];
+const BLANKET_LOCKED = ['unitPrice', 'currency', 'exchangeDate', 'supplier', 'categoryId'];
 
 export default function useCheckout({ 
   cartLines = [], 
@@ -178,6 +179,8 @@ export default function useCheckout({
   const processLineUpdate = (line, field, value) => {
     // שורה מהזמנת מסגרת: מחיר, מטבע וספק מהמסגרת ולא משתנים
     if (line.blanketPoHeaderId && BLANKET_LOCKED.includes(field)) return line;
+    // הקטגוריה של פריט מהקטלוג נקבעת לפי הפריט
+    if (field === 'categoryId' && isCategoryLocked(line)) return line;
     let updatedLine = { ...line, [field]: value };
     
     if (field === 'currency' || field === 'exchangeDate') {

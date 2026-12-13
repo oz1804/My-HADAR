@@ -12,6 +12,7 @@ import { findBlanketServiceItem } from '../utils/blanketAgreements';
 import { LIFECYCLE, OUTCOMES, queueRequisition, claimRequisition, finishProcessing, retryApprovalStart, canRetryApproval, demoRequestId } from '../utils/requisitionLifecycle';
 import { nextHadarNumber, nextErpNumber, formatHadarNumber, requisitionRef } from '../utils/requisitionNumbers';
 import { isDemoConcurrent } from '../services/stagingMonitorService';
+import { GENERAL_CATEGORY_ID, defaultCategoryFor, withCategory } from '../utils/categories';
 
 // ==========================================
 // הגדרות קבועות: סטטוסים ופעולות מותרות (State Machine)
@@ -152,7 +153,11 @@ const loadStoredRequisitions = () => {
   }
   // דרישה שנשמרה לפני שנוסף מספר הד"ר - מקבלת את המזהה שלה כמספר
   return list.map(r => {
-    const migrated = r.hadarNumber == null ? { ...r, hadarNumber: r.id } : r;
+    // דרישה שנשמרה לפני שנוספו קטגוריות - כל שורה מקבלת את הקטגוריה של הפריט, או הכללית
+    const withNumber = r.hadarNumber == null ? { ...r, hadarNumber: r.id } : r;
+    const migrated = (withNumber.lines || []).some(l => l.categoryId == null)
+      ? { ...withNumber, lines: withNumber.lines.map(withCategory) }
+      : withNumber;
     return migrated.status === 'Draft' ? { ...migrated, status: REQ_STATUS.INCOMPLETE } : migrated;
   });
 };
@@ -166,7 +171,7 @@ const buildRequisition = ({ id, hadarNumber, requisitionNumber, creationDate, he
   const now = new Date().toISOString();
   const firstNumber = preservedLines.reduce((m, l) => Math.max(m, Number(l.lineNumber) || 0), 0);
 
-  const formattedNewLines = lines.map((line, idx) => {
+  const formattedNewLines = lines.map(withCategory).map((line, idx) => {
     const lIndex = firstNumber + idx;
     const lineId = id * 1000 + (lIndex + 1);
     const catalogItem = line.itemId ? data.catalogItems.find(i => String(i.id) === String(line.itemId)) : null;
@@ -186,6 +191,7 @@ const buildRequisition = ({ id, hadarNumber, requisitionNumber, creationDate, he
       requester: line.requester ? Number(line.requester) : null,
       serviceApprover: line.serviceApprover ? Number(line.serviceApprover) : null,
       supplier: line.supplier ? Number(line.supplier) : null,
+      categoryId: line.categoryId ? Number(line.categoryId) : null,
       distributions: (line.distributions || []).map((dist, dIndex) => ({
         ...dist,
         id: lineId * 100 + (dIndex + 1),
@@ -366,10 +372,10 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     if (currentUser) {
       const storedCarts = JSON.parse(localStorage.getItem('appCarts')) || {};
       if (storedCarts[currentUser.id]) {
-        setCartLines(storedCarts[currentUser.id]);
+        setCartLines(storedCarts[currentUser.id].map(withCategory));
       } else {
         const userFromData = data.users.find(u => String(u.id) === String(currentUser.id) || u.username === currentUser.username);
-        setCartLines((userFromData && userFromData.cart) ? userFromData.cart : []);
+        setCartLines((userFromData && userFromData.cart) ? userFromData.cart.map(withCategory) : []);
       }
 
       // שחזור מצב עריכה (כדי שרענון דף לא יגרום לשמירה כדרישה כפולה)
@@ -567,11 +573,12 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       itemId: catalogItem.id,
       sku: catalogItem.sku,
       itemDescription: catalogItem.description,
+      categoryId: defaultCategoryFor({ itemId: catalogItem.id }),   // הקטגוריה של הפריט
       quantity: initialQty, 
       uom: catalogItem.uom || "EA",
       unitPrice: price,
       needByDate: customDate || d.toISOString().split('T')[0], 
-      inventoryOrg: globalDestType === 'Expense' ? null : (globalOrg || ""), 
+      inventoryOrg: globalOrg || null,   // ארגון המלאי מברירות המחדל של המשתמש (גם בשורת הוצאה)
       subInventory: globalDestType === 'Expense' ? "" : globalSubInv, 
       buyer: "",
       requester: currentUser.id,   // המזמין כברירת מחדל: המשתמש שמוסיף את הפריט
@@ -639,7 +646,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       exchangeDate: '',
       rate: 1,
       needByDate: d.toISOString().split('T')[0],
-      inventoryOrg: null,
+      inventoryOrg: globalOrg || null,   // ארגון המלאי מברירות המחדל של המשתמש
       subInventory: '',
       buyer: entry.buyerId || '',
       requester: currentUser.id,
@@ -648,6 +655,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       documentTypeCode: 'BLANKET',
       blanketPoHeaderId: entry.poHeaderId,
       blanketPoLineId: entry.poLineId,
+      categoryId: defaultCategoryFor({ blanketPoLineId: entry.poLineId }),   // של שורת ההסכם, או הכללית
       blanketPoNumber: entry.poNumber,
       blanketLineNum: entry.lineNum,
       qualityRequirement: "לא נדרשת ביקורת",
@@ -688,6 +696,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       itemId: null,
       sku: "פריט חופשי",
       itemDescription: lineData.description,
+      categoryId: lineData.categoryId || GENERAL_CATEGORY_ID,   // נבחרה בטופס (ברירת מחדל: כללית)
       quantity: lineData.quantity,
       uom: lineData.uom,
       unitPrice: lineData.unitPrice,
@@ -695,7 +704,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       exchangeDate: lineData.exchangeDate,
       rate: rate,
       needByDate: d.toISOString().split('T')[0], 
-      inventoryOrg: lineData.inventoryOrg || (lineData.lineType === 'שירות' ? null : (globalOrg || "")), 
+      inventoryOrg: lineData.inventoryOrg || globalOrg || null,   // מהטופס, ואם לא נבחר - מברירות המחדל של המשתמש
       subInventory: lineData.subInventory || "", 
       buyer: lineData.buyer || "",
       requester: lineData.requester || currentUser.id,
@@ -741,7 +750,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
         functionalAmount: (newLineData.unitPrice || 0) * d.quantity * rate
       }))
     };
-    updateCartAndSave(prev => [...prev, { ...newLine, lineNumber: prev.length + 1 }]);
+    updateCartAndSave(prev => [...prev, { ...withCategory(newLine), lineNumber: prev.length + 1 }]);
     showToast('השורה נוספה לסל בהצלחה!');
   };
 

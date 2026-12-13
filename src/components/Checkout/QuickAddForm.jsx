@@ -5,7 +5,7 @@ import { getBudgetMessages } from '../../utils/budgetValidation';
 import { runScreen, visibleMessages, messagesFor, hasBlocking } from '../../utils/validationEngine';
 import { quickAddContext } from '../../utils/validationScreens';
 import { useValidationRules } from '../../hooks/validationRulesContext';
-import { FieldLabelRow, FieldMessageBelow, FieldMessageSide } from '../Validation/FieldMessage';
+import { FieldLabelRow, FieldMessageBelow} from '../Validation/FieldMessage';
 import { fieldToneClass, focusFirstBlocking } from '../Validation/fieldTone';
 import { effectiveServiceApprover } from '../../utils/lineDefaults';
 
@@ -26,6 +26,7 @@ export default function QuickAddForm({
   headerRequester = '',
   headerServiceApprover = '',
   globalDestType,
+  globalOrg = '',  // ארגון המלאי מברירות המחדל של המשתמש
   globalSubInv, 
   globalProject,   // <--- קבלת הפרויקט הגלובלי
   globalTask,      // <--- קבלת המשימה הגלובלית
@@ -74,7 +75,8 @@ export default function QuickAddForm({
   const [quickBuyerNotes, setQuickBuyerNotes] = useState(buyerNotes);
   const [quickJustification, setQuickJustification] = useState(justification);
 
-  const [quickOrg, setQuickOrg] = useState(headerOrg !== 'mixed' ? headerOrg : '');
+  // ארגון המלאי: של הדרישה, ואם אין אחד משותף - מברירות המחדל של המשתמש
+  const [quickOrg, setQuickOrg] = useState(headerOrg && headerOrg !== 'mixed' ? headerOrg : (globalOrg || ''));
   
   // אתחול מחסן מברירת המחדל הגלובלית רק אם היעד הוא מלאי
   const [quickSubInv, setQuickSubInv] = useState((initialDest === 'Inventory' && globalSubInv) ? globalSubInv : ''); 
@@ -102,7 +104,7 @@ export default function QuickAddForm({
   // סנכרון אוטומטי מהכותרת לשורה המהירה
   useEffect(() => { setQuickBuyerNotes(buyerNotes); }, [buyerNotes]);
   useEffect(() => { setQuickJustification(justification); }, [justification]);
-  useEffect(() => { setQuickOrg(headerOrg !== 'mixed' ? headerOrg : ''); }, [headerOrg]);
+  useEffect(() => { setQuickOrg(headerOrg && headerOrg !== 'mixed' ? headerOrg : (globalOrg || '')); }, [headerOrg, globalOrg]);
   useEffect(() => { setQuickBuyer(headerBuyer !== 'mixed' ? headerBuyer : ''); }, [headerBuyer]);
   useEffect(() => { setQuickRequester(headerRequester && headerRequester !== 'mixed' ? headerRequester : (currentUser?.id || '')); }, [headerRequester, currentUser]);
 
@@ -586,7 +588,6 @@ export default function QuickAddForm({
         <div className="md:col-span-12 mt-4 pt-4 border-t border-emerald-200/60 dark:border-gray-700/50">
            <div className="flex items-center gap-3 mb-3" data-validation-field="distributions">
              <h5 className="font-extrabold text-sm text-emerald-800 dark:text-emerald-300">חלוקה תקציבית (לשורה החדשה)</h5>
-             <FieldMessageSide messages={qm('distributions')} />
            </div>
            <FieldMessageBelow messages={qm('distributions')} className="-mt-1 mb-3" />
            

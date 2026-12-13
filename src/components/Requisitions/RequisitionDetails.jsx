@@ -14,6 +14,7 @@ import { FieldLabelRow, FieldMessageBelow } from '../Validation/FieldMessage';
 import { fieldToneClass } from '../Validation/fieldTone';
 import RequisitionLifecyclePanel from './RequisitionLifecyclePanel';
 import { hadarLabel, erpNumberOf } from '../../utils/requisitionNumbers';
+import { categoryLabel, withCategory } from '../../utils/categories';
 
 const userName = (id) => {
   const u = data.users.find(x => String(x.id) === String(id));
@@ -159,6 +160,7 @@ function RequisitionLine({ req, line, isOpen, onToggle, onOpenDoc, onCancelLine 
             <Field label="ארגון מלאי" value={lookup.inventoryOrg(line.inventoryOrg)} />
             {isInventory && <Field label="תת-מלאי" value={lookup.subInventory(line.inventoryOrg, line.subInventory)} />}
             <Field label="ספק" value={lookup.supplier(line.supplier)} />
+            <Field label="קטגוריה" value={categoryLabel(withCategory(line).categoryId)} />
             <Field label="קניין" value={lookup.buyer(line.buyer)} />
             <Field label="מזמין" value={lookup.user(line.requester)} />
             <Field label="מאשר שירות" value={lookup.user(line.serviceApprover)} />

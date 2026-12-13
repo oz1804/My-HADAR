@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import data from '../../data/data.json';
 import CheckoutLineDistributions from './CheckoutLineDistributions';
 import { messagesFor, worstSeverity } from '../../utils/validationEngine';
-import { FieldLabelRow, FieldMessageBelow, FieldMessageSide, SeverityIcon } from '../Validation/FieldMessage';
+import { FieldLabelRow, FieldMessageBelow, SeverityIcon } from '../Validation/FieldMessage';
 import { fieldToneClass, SEVERITY_TEXT } from '../Validation/fieldTone';
+import CategoryField from './CategoryField';
+import { isCategoryLocked } from '../../utils/categories';
 
 // שדות השורה שמוצגים בשורה הראשית (גם כשהשורה סגורה)
 const SUMMARY_FIELDS = ['item', 'quantity', 'unitPrice'];
@@ -110,7 +112,6 @@ export default function CheckoutLineRow({
               <span className="font-bold text-gray-900 dark:text-white text-base lg:text-lg line-clamp-2">
                 {line.itemDescription}
               </span>
-              <FieldMessageSide messages={lm('item')} compact className="mt-1.5 shrink-0" />
             </div>
             <FieldMessageBelow messages={lm('item')} />
             {!isOpen && hiddenMessages.length > 0 && (
@@ -130,7 +131,7 @@ export default function CheckoutLineRow({
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-3 w-full sm:flex sm:w-auto sm:items-center sm:gap-4 bg-gray-50 dark:bg-gray-900/50 p-2 px-3 sm:px-4 rounded-xl shrink-0">
           
           <div className="flex flex-col items-center min-w-0" data-validation-field="quantity">
-            <span className="flex items-center gap-1 text-[10px] text-gray-500 uppercase tracking-wider font-bold mb-1">כמות<FieldMessageSide messages={lm('quantity')} compact /></span>
+            <span className="flex items-center gap-1 text-[10px] text-gray-500 uppercase tracking-wider font-bold mb-1">כמות</span>
             <div className="flex items-center gap-1">
               <input 
                 type="number" 
@@ -148,7 +149,7 @@ export default function CheckoutLineRow({
 
           {/* מחיר יחידה */}
           <div className="flex flex-col items-center min-w-0 sm:min-w-[100px]" data-validation-field="unitPrice">
-            <span className="flex items-center gap-1 text-[10px] text-gray-500 uppercase tracking-wider font-bold mb-1">מחיר יחידה<FieldMessageSide messages={lm('unitPrice')} compact /></span>
+            <span className="flex items-center gap-1 text-[10px] text-gray-500 uppercase tracking-wider font-bold mb-1">מחיר יחידה</span>
             <div className="flex items-center justify-center w-full sm:w-24 min-w-0">
               <span className="font-bold text-gray-900 dark:text-white text-xs sm:text-sm ml-1 shrink-0">{currencySymbol}</span>
               {isPriceEditable ? (
@@ -406,6 +407,24 @@ export default function CheckoutLineRow({
                   ))}
                 </select>
                 <FieldMessageBelow messages={lm('supplier')} />
+              </div>
+
+              {/* קטגוריית רכש: פריט מהקטלוג או שורת מסגרת - לפי הפריט / ההסכם, לקריאה בלבד. אחרת LOV (ברירת מחדל: כללית) */}
+              <div className="flex flex-col gap-1" data-validation-field="categoryId">
+                <FieldLabelRow messages={lm('categoryId')}>
+                  <label className="text-[11px] font-semibold text-gray-500">
+                    קטגוריה <span className="text-red-500">*</span>
+                    {isCategoryLocked(line) ? ' · לפי הפריט' : fromBlanket ? ' · מהזמנת המסגרת' : ''}
+                  </label>
+                </FieldLabelRow>
+                <CategoryField
+                  value={line.categoryId}
+                  locked={isCategoryLocked(line) || fromBlanket}
+                  lockedNote={fromBlanket ? 'מהזמנת המסגרת' : 'לפי הפריט'}
+                  onChange={(v) => onLineFieldChange(line.id, 'categoryId', v)}
+                  toneClass={fieldToneClass(lm('categoryId'))}
+                />
+                <FieldMessageBelow messages={lm('categoryId')} />
               </div>
 
               <div className="flex flex-col gap-1" data-validation-field="qualityRequirement">

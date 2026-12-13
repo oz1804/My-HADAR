@@ -326,7 +326,7 @@ export default function MyRequisitions({
           ) : (
             <>
               {/* --- טבלה (מסכים רחבים) --- */}
-              <div className="hidden md:block overflow-x-auto rounded-2xl border border-gray-100 dark:border-gray-700">
+              <div className="hidden md:block relative overflow-x-auto rounded-2xl border border-gray-100 dark:border-gray-700">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 dark:bg-gray-900/50 text-xs font-bold text-gray-500 dark:text-gray-400">
                     <tr>
