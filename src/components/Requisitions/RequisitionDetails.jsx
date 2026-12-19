@@ -4,7 +4,7 @@ import { ACTION_META, formatMoney, formatDate, formatDateTime, currencySymbol, l
 import { StatusBadge, Icon } from './RequisitionUiParts';
 import { getPoLinkForReqLine, requisitionHasPo } from '../../utils/purchaseOrders';
 import { PoLineLinkChip } from '../PurchaseOrders/PoLinks';
-import { normalizeSteps, getCurrentStage, stepRoleLabel } from '../../utils/approvalEngine';
+import { normalizeSteps, getCurrentStage, stepRoleLabel, isSerialGroup, nextSerialMember } from '../../utils/approvalEngine';
 import { ACTION_CODES } from '../../utils/actionHistory';
 import data from '../../data/data.json';
 import { runScreen, visibleMessages, messagesFor, hasBlocking } from '../../utils/validationEngine';
@@ -304,8 +304,16 @@ function RoutingTimeline({ steps: rawSteps, reqStatus }) {
                   </div>
                   <div className="font-bold text-gray-900 dark:text-white leading-tight">{step.name}</div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 break-words">
-                    {step.kind === 'GROUP' ? `חברי הקבוצה: ${step.role || '—'}` : step.role}
+                    {isSerialGroup(step)
+                      ? `חברי הקבוצה, לפי סדר האישור: ${(step.members || []).map((id, i) => `${i + 1}. ${userName(id)}`).join(' · ') || '—'}`
+                      : step.kind === 'GROUP' ? `חברי הקבוצה: ${step.role || '—'}` : step.role}
                   </div>
+                  {isSerialGroup(step) && key !== 'skipped' && key !== 'rejected' && (
+                    <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 mt-1" data-testid="serial-progress">
+                      אישרו {(step.memberApprovals || []).length} מתוך {(step.members || []).length}
+                      {key !== 'approved' && nextSerialMember(step) != null ? ` · ממתין ל${userName(nextSerialMember(step))}` : ''}
+                    </div>
+                  )}
                   {step.reasons?.length > 0 && (
                     <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 mt-1 space-y-0.5">
                       {step.reasons.map(r => <div key={r.ruleId}>{reasonText(r)}</div>)}

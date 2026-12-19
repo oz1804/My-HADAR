@@ -21,6 +21,8 @@ const INVENTORY_EXPENDITURE_TYPE_ID = 4; // 61220000 - רכש למלאי
 const isEmpty = (v) => v === null || v === undefined || String(v).trim() === '' || (typeof v === 'number' && Number.isNaN(v));
 const byId = (list, id) => (isEmpty(id) ? null : (list || []).find(x => String(x.id) === String(id)) || null);
 const num = (v) => (isEmpty(v) ? null : Number(v));
+// מזהה טקסט (למשל קניין 'B1') - בלי המרה למספר, כדי שהשוואה לערך מהרשימה תעבוד
+const idv = (v) => (isEmpty(v) ? null : String(v));
 const dateText = (iso) => (iso ? String(iso).split('T')[0].split('-').reverse().join('.') : '');
 const money = (n) => `₪${(Number(n) || 0).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const daysUntil = (iso, from = todayIso()) => {
@@ -388,7 +390,7 @@ export const headerContext = (header = {}, lines = []) => {
       inventoryOrg: num(val(header.org)),
       requester: num(val(header.requester)),
       serviceApprover: num(val(header.serviceApprover)),
-      buyer: num(val(header.buyer)),
+      buyer: idv(val(header.buyer)),
       requisitionTotal: total,
       lineCount: active.length
     },
@@ -421,7 +423,7 @@ export const lineContext = (line, { lines = [], day = todayIso() } = {}) => {
       qualityRequirement: line.qualityRequirement || '',
       requester: num(line.requester),
       serviceApprover: num(line.serviceApprover),
-      buyer: num(line.buyer),
+      buyer: idv(line.buyer),
       buyerNotes: line.buyerNotes || '',
       justification: line.justification || '',
       distributions: dists.length,
@@ -463,7 +465,7 @@ export const nonCatalogContext = (form) => ({
     currency: form.currency || 'ILS',
     exchangeDate: form.exchangeDate || '',
     serviceApprover: num(form.serviceApprover),
-    buyer: num(form.buyer),
+    buyer: idv(form.buyer),
     lineAmount: (Number(form.unitPrice) || 0) * (Number(form.quantity) || 0) * (Number(form.rate) || 1)
   },
   vars: { amount: money((Number(form.unitPrice) || 0) * (Number(form.quantity) || 0) * (Number(form.rate) || 1)) }
@@ -488,7 +490,7 @@ export const quickAddContext = (form, day = todayIso()) => {
       currency: form.currency || 'ILS',
       requester: num(form.requester),
       serviceApprover: num(form.serviceApprover),
-      buyer: num(form.buyer),
+      buyer: idv(form.buyer),
       distributions: dists.length,
       isNonCatalog: form.itemId ? 'N' : 'Y',
       percentTotal: pct,

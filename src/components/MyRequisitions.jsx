@@ -11,6 +11,7 @@ import { PoDocChip } from './PurchaseOrders/PoLinks';
 import Pagination from './common/Pagination';
 import RequisitionFilters from './Requisitions/RequisitionFilters';
 import { EMPTY_FILTERS, indexRequisition, matchesSearch, matchesFilters, activeFilterChips } from '../utils/requisitionSearch';
+import { STATUS_GROUPS, statusesForFilter } from '../utils/homeDashboard';
 
 // מעל 25 דרישות - חלוקה לעמודים
 const PAGE_SIZE = 25;
@@ -76,10 +77,12 @@ export default function MyRequisitions({
   onNavigate,
   onBackToHome,
   selectedId = null,          // הדרישה הפתוחה מגיעה מהניווט של האפליקציה (viewPayload).
+  initialStatusFilter = 'ALL', // סינון התחלתי (מעמוד הבית): סטטוס, או קבוצה מ-STATUS_GROUPS
   onSelect,                   // לחיצה על "הדרישות שלי" ב-Navbar מנווטת בלי מזהה -> חזרה לרשימה
   onOpenDoc                   // פתיחת מסך הזמנה: (doc, fromRequisitionId|null, focusPoLineId?)
 }) {
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const activeGroup = STATUS_GROUPS[statusFilter] || null;
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [showFilters, setShowFilters] = useState(false);
@@ -112,7 +115,10 @@ export default function MyRequisitions({
   }, [matched]);
 
   const filtered = useMemo(
-    () => (statusFilter === 'ALL' ? matched : matched.filter(r => r.status === statusFilter)),
+    () => {
+      const statuses = statusesForFilter(statusFilter);
+      return statuses ? matched.filter(r => statuses.includes(r.status)) : matched;
+    },
     [matched, statusFilter]
   );
 
@@ -277,6 +283,20 @@ export default function MyRequisitions({
 
           {/* --- שבבי סטטוס --- */}
           <div className="flex gap-2 overflow-x-auto pb-1 -mb-1 custom-scrollbar lg:flex-wrap lg:overflow-visible mb-4">
+            {/* סינון לפי קבוצת סטטוסים (נפתח מעמוד הבית, למשל "דורשות טיפול") - לחיצה מבטלת */}
+            {activeGroup && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                data-testid="status-group-chip"
+                aria-label={`ביטול הסינון: ${activeGroup.label}`}
+                className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap bg-gray-900 text-white dark:bg-white dark:text-gray-900 shadow-sm cursor-pointer"
+              >
+                {activeGroup.label}
+                <span className="text-xs opacity-80">{filtered.length}</span>
+                <Icon name="x" className="w-3.5 h-3.5" strokeWidth={2.5} />
+              </button>
+            )}
             {['ALL', ...STATUS_ORDER].map(s => {
               const isActive = statusFilter === s;
               const count = counts[s] || 0;

@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import data from '../../data/data.json';
 import { isCategoryLocked } from '../../utils/categories';
 import { withServiceApproverDefault, withoutGoodsApprover, headerServiceApproverOf, isServiceLine } from '../../utils/lineDefaults';
+import { copyDistributionsTo, distributionBalance } from '../../utils/distributionCopy';
+import { loadCheckoutHeader, saveCheckoutHeader } from '../../utils/checkoutDraft';
 
 // טקסט חופשי שהוקלד לסוג הוצאה / יחידה מממנת - לא רלוונטי בשורת מלאי
 const withoutExpenseText = (lovText) => {
@@ -23,12 +25,16 @@ export default function useCheckout({
   globalTask,    // <--- קבלת משימה גלובלית
   globalExpType, // <--- קבלת סוג הוצאה גלובלי
   globalExpOrg,  // <--- קבלת יחידה מממנת גלובלית
-  initialHeader = null  // כותרת הדרישה שבעריכה (תיאור, הצדקה והערות לקניין)
+  initialHeader = null, // כותרת הדרישה שבעריכה (תיאור, הצדקה והערות לקניין)
+  onLinesChange,        // (lines) => שמירת השורות כפי שנערכו בסל (localStorage)
+  draftKey = 'new'      // מפתח טיוטת הכותרת: 'new' או ה-ID של הדרישה שבעריכה
 }) {
+  // טיוטת הכותרת שנשמרה (אם יש) קודמת לכותרת של הדרישה, כי היא העריכה האחרונה
+  const [savedHeader] = useState(() => loadCheckoutHeader(currentUser?.id, draftKey));
   const [headerOrg, setHeaderOrg] = useState(String(globalOrg));
-  const [buyerNotes, setBuyerNotes] = useState(initialHeader?.buyerNotes || '');
-  const [justification, setJustification] = useState(initialHeader?.justification || '');
-  const [headerDescription, setHeaderDescription] = useState(initialHeader?.description || '');
+  const [buyerNotes, setBuyerNotes] = useState(savedHeader?.buyerNotes ?? initialHeader?.buyerNotes ?? '');
+  const [justification, setJustification] = useState(savedHeader?.justification ?? initialHeader?.justification ?? '');
+  const [headerDescription, setHeaderDescription] = useState(savedHeader?.description ?? initialHeader?.description ?? '');
   
   // אתחול כותרת הקופה עם הערכים הגלובליים
   const [headerProjectId, setHeaderProjectId] = useState(globalProject || '');
@@ -145,7 +151,8 @@ export default function useCheckout({
     // --- מאשר שירות: לפי שורות השירות בלבד (שורות טובין לא נספרות) ---
     setHeaderServiceApprover(headerServiceApproverOf(lines).value);
 
-    // בדיקת תקציב מעורב
+    // בדיקת תקציב מעורב: הכותרת מציגה סעיף רק כשבכל שורה יש חלוקה אחת בדיוק, והיא זהה בכל השורות.
+    // שורה מפוצלת לכמה חלוקות (גם זהות) = "סעיפים תקציביים שונים"
     let allDists = [];
     lines.forEach(l => {
       if (l.distributions) allDists.push(...l.distributions);
@@ -154,7 +161,8 @@ export default function useCheckout({
     if (allDists.length > 0) {
       const firstDist = allDists[0];
       const sameText = (d, f) => String(d.lovText?.[f] || '') === String(firstDist.lovText?.[f] || '');
-      const isMixed = !allDists.every(d => 
+      const everyLineSingle = lines.every(l => (l.distributions || []).length === 1);
+      const isMixed = !everyLineSingle || !allDists.every(d => 
         String(d.projectId || '') === String(firstDist.projectId || '') &&
         String(d.taskId || '') === String(firstDist.taskId || '') &&
         String(d.expenditureTypeId || '') === String(firstDist.expenditureTypeId || '') &&
@@ -175,6 +183,17 @@ export default function useCheckout({
       setIsBudgetMixed(false);
     }
   }, [lines]);
+
+  // --- שמירה ב-localStorage: כל שינוי בשורות נשמר לסל, וכל שינוי בכותרת לטיוטת הכותרת ---
+  useEffect(() => {
+    if (!onLinesChange || lines.length === 0) return;
+    if (JSON.stringify(lines) === JSON.stringify(cartLines)) return;
+    onLinesChange(lines);
+  }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps -- נשמר רק כשהשורות במסך משתנות
+
+  useEffect(() => {
+    saveCheckoutHeader(currentUser?.id, draftKey, { description: headerDescription, justification, buyerNotes });
+  }, [currentUser?.id, draftKey, headerDescription, justification, buyerNotes]);
 
   const processLineUpdate = (line, field, value) => {
     // שורה מהזמנת מסגרת: מחיר, מטבע וספק מהמסגרת ולא משתנים
@@ -424,16 +443,28 @@ export default function useCheckout({
 
       const lastDist = dists[dists.length - 1];
 
-      // שילוב הערכים הגלובליים כ-Fallback בעת יצירת פיצול חדש
+      // חלוקה חדשה מעתיקה את הסעיף של החלוקה האחרונה כמו שהוא - גם שדות ריקים.
+      // (קודם שדה ריק הושלם מברירות המחדל, למשל יחידה מממנת = ארגון המלאי, ואז אחרי מחיקת המקורית
+      //  החלוקה שנשארה כבר לא הייתה זהה לשאר השורות והכותרת הציגה "סעיפים תקציביים שונים")
+      // רק כשאין בשורה אף חלוקה - ברירות המחדל של הכותרת / המשתמש
+      const budget = lastDist ? {
+        projectId: lastDist.projectId || '',
+        taskId: lastDist.taskId || '',
+        expenditureTypeId: lastDist.expenditureTypeId || '',
+        expenditureOrgId: lastDist.expenditureOrgId || '',
+        lovText: { ...(lastDist.lovText || {}) }
+      } : {
+        projectId: headerProjectId || globalProject || '',
+        taskId: headerTaskId || globalTask || '',
+        expenditureTypeId: headerExpTypeId || (line.destinationType === 'Inventory' ? '' : globalExpType) || '',
+        expenditureOrgId: headerExpOrgId || (line.destinationType === 'Inventory' ? '' : globalExpOrg) || line.inventoryOrg || headerOrg || ''
+      };
       const newDist = {
         id: Date.now() + Math.random(),
         quantity: qtyToUse,
         percentage: line.quantity > 0 ? (qtyToUse / line.quantity) * 100 : 0,
         functionalAmount: qtyToUse * (line.unitPrice || 0) * (line.rate || 1),
-        projectId: lastDist?.projectId || headerProjectId || globalProject || '',
-        taskId: lastDist?.taskId || headerTaskId || globalTask || '',
-        expenditureTypeId: lastDist?.expenditureTypeId || headerExpTypeId || (line.destinationType === 'Inventory' ? '' : globalExpType) || '',
-        expenditureOrgId: lastDist?.expenditureOrgId || headerExpOrgId || (line.destinationType === 'Inventory' ? '' : globalExpOrg) || line.inventoryOrg || headerOrg || ''
+        ...budget
       };
 
       return { ...line, distributions: [...dists, newDist] };
@@ -464,6 +495,23 @@ export default function useCheckout({
 
       return { ...line, distributions: updatedDists };
     }));
+  };
+
+  // החלת שורות החלוקה של שורה אחת על שורות אחרות (החלוקות הקיימות בהן מוחלפות). מחזיר כמה שורות עודכנו
+  const handleCopyDistsToLines = (sourceLineId, targetLineIds = []) => {
+    const source = lines.find(l => l.id === sourceLineId);
+    if (!source || !distributionBalance(source).balanced) return 0;
+    const targets = new Set(targetLineIds.filter(id => id !== sourceLineId));
+    setLines(prevLines => prevLines.map(line => (
+      // החלוקה הוחלה - גם רמז "השורה הקודמת מפוצלת" כבר לא רלוונטי
+      targets.has(line.id) ? { ...line, distributions: copyDistributionsTo(source, line), splitHint: null } : line
+    )));
+    return targets.size;
+  };
+
+  // "לא צריך" ברמז "השורה הקודמת מפוצלת" - נשמר בשורה (ובסל)
+  const handleDismissSplitHint = (lineId) => {
+    setLines(prevLines => prevLines.map(line => (line.id === lineId ? { ...line, splitHint: null } : line)));
   };
 
   const handleRemoveDist = (lineId, distId) => {
@@ -511,6 +559,8 @@ export default function useCheckout({
     handleRemoveLine,
     handleAddDist,
     handleDistFieldChange,
-    handleRemoveDist
+    handleRemoveDist,
+    handleCopyDistsToLines,
+    handleDismissSplitHint
   };
 }

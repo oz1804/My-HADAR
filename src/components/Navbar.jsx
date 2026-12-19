@@ -9,7 +9,6 @@ import NavApprovals from './NavApprovals';
 import KnowledgeAndProcDocs from './KnowledgeAndProcDocs';
 import DefaultsAndFavorites from './DefaultsAndFavorites';
 import DefaultsModal from './DefaultsModal';
-import NavLogoutBtn from './NavLogoutBtn';
 import NavCart from './NavCart';
 
 export default function Navbar({ 
@@ -74,7 +73,7 @@ export default function Navbar({
 
           <div className="flex items-center gap-1 sm:gap-2 lg:gap-4 2xl:gap-6 flex-1 min-w-0">
             <div className="shrink-0">
-              <NavbarLogo />
+              <NavbarLogo onClick={() => handleNavigate('home')} />
             </div>
 
             <div className="hidden md:block w-px h-8 bg-gray-200 dark:bg-gray-700 shrink-0"></div>
@@ -115,6 +114,7 @@ export default function Navbar({
                 isAdmin={isAdmin}
                 onNavigate={handleNavigate} 
                 onOpenDefaultsModal={() => setIsDefaultsModalOpen(true)} 
+                onLogout={onLogout}
               />
             </div>
 
@@ -126,10 +126,11 @@ export default function Navbar({
               {isDarkMode ? '☀️' : '🌙'}
             </button>
 
-            <NavLogoutBtn onLogout={onLogout} />
+            {/* "התנתק" עבר לתפריט "ברוך הבא" (DefaultsAndFavorites) */}
 
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              aria-expanded={isMobileMenuOpen}
               aria-label={pendingApprovalsCount > 0 ? `תפריט - ${pendingApprovalsCount} אישורים ממתינים` : 'תפריט'}
               className="relative 2xl:hidden flex items-center justify-center p-1 sm:p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors focus:outline-none cursor-pointer shrink-0"
             >
@@ -162,6 +163,7 @@ export default function Navbar({
                     isAdmin={isAdmin}
                     onNavigate={handleNavigate} 
                     onOpenDefaultsModal={() => { setIsDefaultsModalOpen(true); setIsMobileMenuOpen(false); }} 
+                    onLogout={() => { setIsMobileMenuOpen(false); onLogout(); }}
                   />
                 </div>
               </div>
@@ -171,6 +173,9 @@ export default function Navbar({
             <div className="flex flex-col items-start gap-4">
               <div className="lg:hidden w-full h-px bg-gray-100 dark:bg-gray-700"></div>
               {/* מתחת ל-lg אין סרגל צד - "הדרישות שלי" כאן */}
+              <div className="lg:hidden">
+                <NavUserReq label="דף הבית" icon="home" onNavigate={() => handleNavigate('home')} />
+              </div>
               <div className="lg:hidden">
                 <NavUserReq onNavigate={() => handleNavigate('requisitions')} />
               </div>

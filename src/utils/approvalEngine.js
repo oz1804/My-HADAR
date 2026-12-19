@@ -33,10 +33,18 @@ export const OPERATORS = {
   IS_NOT_EMPTY: 'לא ריק'
 };
 
-// בשלב זה ממומשת רק השיטה הזו (First Responder Wins ב-AME)
+// שיטות האישור של קבוצה (כמו Voting Regime ב-AME):
+// FIRST_RESPONDER - הראשון שמגיב מאשר בשם הקבוצה (ממוני ביטחון)
+// SERIAL - כל חברי הקבוצה מאשרים, אחד אחרי השני לפי הסדר (שאר הקבוצות)
 export const VOTING_METHODS = {
-  FIRST_RESPONDER: 'הראשון שמגיב מאשר בשם הקבוצה'
+  FIRST_RESPONDER: 'הראשון שמגיב מאשר בשם הקבוצה',
+  SERIAL: 'כל חברי הקבוצה מאשרים לפי הסדר'
 };
+
+export const isSerialGroup = (step) => step?.kind === 'GROUP' && step.votingMethod === 'SERIAL';
+// בקבוצה טורית: החבר הבא בתור (הראשון שעוד לא אישר), או null כשכולם אישרו
+export const nextSerialMember = (step) =>
+  (step.members || []).find(id => !(step.memberApprovals || []).some(a => String(a.userId) === String(id))) ?? null;
 
 const isActiveLine = (l) => l.cancelFlag !== 'Y';
 const lineAmount = (l) => (Number(l.unitPrice) || 0) * (Number(l.quantity) || 0) * (Number(l.rate) || 1);
@@ -230,7 +238,8 @@ export const departedKeyMembers = (args) => collectKeyMembers(args).departed;
 // manualSteps: מאשרים שהמשתמש בחר (מועדפים / ממונה / נוסף / ממונה הכספים מהפרויקט) - ראשונים, לפי הסדר שקבע
 // אחריהם קבוצות לפי החוקים (לפי position; אותו position = במקביל), ובסוף הקניינים
 // ==========================================
-export const buildApprovalList = ({ lines, headerOrg = null, headerBuyer = null, requesterId, config, manualSteps = [], date = todayIso() }) => {
+// buyerId: הקניין של הדרישה (requisitionBuyerId) - כשנמסר, רק הוא נכנס לסבב. בלי - כל הקניינים מהשורות (כמו קודם)
+export const buildApprovalList = ({ lines, headerOrg = null, headerBuyer = null, buyerId, requesterId, config, manualSteps = [], date = todayIso() }) => {
   const errors = [];
   const active = (lines || []).filter(isActiveLine);
   const orgName = (id) => config.inventoryOrganizations.find(o => same(o.id, id))?.name || '';
@@ -304,8 +313,12 @@ export const buildApprovalList = ({ lines, headerOrg = null, headerBuyer = null,
 
   // --- 2. קניינים (סוגרים את הסבב, כמו קודם) ---
   const buyerIds = new Set();
-  if (headerBuyer && headerBuyer !== 'mixed') buyerIds.add(headerBuyer);
-  active.forEach(l => { if (l.buyer) buyerIds.add(l.buyer); });
+  if (buyerId !== undefined) {
+    if (buyerId) buyerIds.add(buyerId);
+  } else {
+    if (headerBuyer && headerBuyer !== 'mixed') buyerIds.add(headerBuyer);
+    active.forEach(l => { if (l.buyer) buyerIds.add(l.buyer); });
+  }
   const buyerSteps = [...buyerIds].map(bId => {
     const b = config.buyers.find(x => same(x.id, bId));
     if (!b) return null;
@@ -345,8 +358,11 @@ export const getCurrentStage = (steps) => {
   return pending.length ? Math.min(...pending.map(s => s.stage)) : null;
 };
 
-const canUserActOnStep = (step, userId) =>
-  step.kind === 'GROUP' ? (step.members || []).some(id => same(id, userId)) : (step.userId != null && same(step.userId, userId));
+// קבוצה טורית - רק החבר הבא בתור; קבוצה רגילה - כל אחד מהחברים; מאשר יחיד - הוא עצמו
+const canUserActOnStep = (step, userId) => {
+  if (isSerialGroup(step)) { const next = nextSerialMember(step); return next != null && same(next, userId); }
+  return step.kind === 'GROUP' ? (step.members || []).some(id => same(id, userId)) : (step.userId != null && same(step.userId, userId));
+};
 
 // הצעדים שהמשתמש יכול לפעול עליהם כעת בדרישה
 export const getActionableSteps = (req, userId) => {
@@ -365,9 +381,16 @@ export const applyDecision = (req, userId, decision, note = '') => {
   const now = new Date().toISOString();
   const actionableIds = getActionableSteps(req, userId).map(s => s.id);
   if (actionableIds.length === 0) return null;
-  let steps = normalizeSteps(req.routingSteps).map(s => (actionableIds.includes(s.id)
-    ? { ...s, status: decision === 'approve' ? 'approved' : 'rejected', actedBy: Number(userId), actionDate: now, note }
-    : s));
+  let steps = normalizeSteps(req.routingSteps).map(s => {
+    if (!actionableIds.includes(s.id)) return s;
+    // קבוצה טורית: האישור נרשם לחבר, והצעד מאושר רק כשכל החברים אישרו
+    if (decision === 'approve' && isSerialGroup(s)) {
+      const memberApprovals = [...(s.memberApprovals || []), { userId: Number(userId), actionDate: now, note }];
+      const done = nextSerialMember({ ...s, memberApprovals }) == null;
+      return done ? { ...s, memberApprovals, status: 'approved', actedBy: Number(userId), actionDate: now, note } : { ...s, memberApprovals };
+    }
+    return { ...s, status: decision === 'approve' ? 'approved' : 'rejected', actedBy: Number(userId), actionDate: now, note };
+  });
   if (decision === 'reject') {
     steps = steps.map(s => (s.status === 'pending' || !s.status ? { ...s, status: 'skipped' } : s));
     return { steps, outcome: 'REJECTED', actedStepIds: actionableIds };

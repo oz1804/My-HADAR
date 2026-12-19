@@ -10,6 +10,7 @@ import { useValidationRules } from '../../hooks/validationRulesContext';
 import { focusFirstBlocking } from '../Validation/fieldTone';
 import { isAmendment } from '../../hooks/useAppData';
 import LockedLines from './LockedLines';
+import { checkoutDraftKey } from '../../utils/checkoutDraft';
 
 export default function Checkout({ 
   cartLines = [], 
@@ -29,7 +30,10 @@ export default function Checkout({
   editingRequisition = null,  // הדרישה שבעריכה (לכותרת, ולשורות הנעולות בדרישה שאושרה)
   lockedLines = [],           // שורות שאושרו - לקריאה בלבד, נשלחות לסבב יחד עם השורות החדשות
   onCancelLockedLine,
-  onAddLineToCart 
+  onAddLineToCart,
+  onSyncCartLines,          // (lines) => שמירת השורות שנערכו בסל (כדי שלא יאבדו ביציאה מהמסך)
+  onOpenPreferredApprovers, // מעבר למסך "המאשרים המועדפים שלי" (מהמגירה, כשאין רשימה מועדפת)
+  showToast = () => {}
 }) {
   
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
@@ -73,7 +77,9 @@ export default function Checkout({
     handleRemoveLine,
     handleAddDist,
     handleDistFieldChange,
-    handleRemoveDist
+    handleRemoveDist,
+    handleCopyDistsToLines,
+    handleDismissSplitHint
   } = useCheckout({ 
     cartLines, 
     globalOrg, 
@@ -83,7 +89,9 @@ export default function Checkout({
     globalTask,    // <--- העברה פנימה לאתחול הכותרת
     initialHeader: editingRequisition?.header,
     globalExpType, // <--- העברה פנימה לאתחול הכותרת
-    globalExpOrg   // <--- העברה פנימה לאתחול הכותרת
+    globalExpOrg,  // <--- העברה פנימה לאתחול הכותרת
+    onLinesChange: onSyncCartLines,
+    draftKey: checkoutDraftKey(editingRequisitionId)
   });
 
   // דרישה שאושרה והוחזרה מקניין: השורות המאושרות נעולות ונשלחות לסבב יחד עם השורות החדשות
@@ -138,7 +146,8 @@ export default function Checkout({
   };
 
   // שליחה לאישור: מחזיר את תוצאת השמירה (כולל שגיאת שריון תקציב) כדי שהמגירה תציג אותה
-  const handleApprovalSubmit = async (routingSteps) => {
+  // approvers: טבלת המאשרים להודעת הדרישה (מי מהד"ר, ומי הוסר) - נשמרת ב-staging של הדרישה
+  const handleApprovalSubmit = async (routingSteps, approvers = []) => {
     // הרצה חוזרת לפי ההגדרות העדכניות (כמו בדיקה בצד השרת)
     const fresh = validateCheckout({ rules: await getValidationRules(), header: validationHeader, lines });
     if (fresh.all.some(m => m.severity === 'ERROR')) {
@@ -147,7 +156,7 @@ export default function Checkout({
       return { ok: false, message: 'הדרישה לא עברה את בדיקות התקינות' };
     }
     const validationWarnings = fresh.all.filter(m => m.severity === 'WARNING').map(messageText);
-    return onSubmit(buildHeaderData(), lines, true, routingSteps, 'IN PROCESS', { validationWarnings });
+    return onSubmit(buildHeaderData(), lines, true, routingSteps, 'IN PROCESS', { validationWarnings, approvers });
   };
 
   // --- הפתרון הקריטי! פונקציה שמעדכנת גם את הקופה וגם את ה-Navbar יחד ---
@@ -195,6 +204,7 @@ export default function Checkout({
         onFundsCheckClick={() => setIsFundsCheckOpen(true)}
         nextRequisitionNumber={nextRequisitionNumber} 
         headerMessages={headerMessages}
+        currentUserId={currentUser?.id}
       />
       
       {isAmend && (
@@ -219,6 +229,9 @@ export default function Checkout({
           onAddDist={handleAddDist}
           onDistFieldChange={handleDistFieldChange}
           onRemoveDist={handleRemoveDist}
+          onCopyDistsToLines={handleCopyDistsToLines}
+          onDismissSplitHint={handleDismissSplitHint}
+          showToast={showToast}
           onApplyBulkEdit={handleApplyBulkEdit}
           validation={validation}
           showValidation={showValidation}
@@ -268,10 +281,10 @@ export default function Checkout({
         currentUser={currentUser}
         lines={allLines}
         validationMessages={validation.all.filter(m => m.severity !== 'ERROR')}
-        headerBuyer={headerBuyer}
         headerOrg={headerOrg}
         editingRequisitionId={editingRequisitionId}
-        onSubmitApproval={handleApprovalSubmit} 
+        onSubmitApproval={handleApprovalSubmit}
+        onOpenPreferredApprovers={onOpenPreferredApprovers}
       />}
 
       {isFundsCheckOpen && <FundsCheckModal

@@ -3,8 +3,10 @@ import CheckoutLineRow from './CheckoutLineRow';
 import DocumentsModal from './DocumentsModal'; 
 import BulkEditForm from './BulkEditForm';
 import QuickAddForm from './QuickAddForm';
+import CopyDistributionsModal from './CopyDistributionsModal';
 import { visibleMessages } from '../../utils/validationEngine';
 import { getField } from '../../utils/validationScreens';
+import { inheritedBudgetSource, splitHintFor } from '../../utils/inheritedBudget';
 
 const PAGE_SIZE = 10;
 
@@ -19,6 +21,9 @@ export default function CheckoutLines({
   onAddDist = () => {},
   onDistFieldChange = () => {},
   onRemoveDist = () => {},
+  onCopyDistsToLines = () => 0,   // (sourceLineId, targetLineIds) => מספר השורות שעודכנו
+  onDismissSplitHint = () => {},  // (lineId) => הסתרת רמז "השורה הקודמת מפוצלת"
+  showToast = () => {},
   onApplyBulkEdit = () => {},
   onAddNewLine = () => {},
   
@@ -44,6 +49,11 @@ export default function CheckoutLines({
   budgetFocusKey = 0        // משתנה בכל ניסיון העברה -> קפיצה לשגיאה הראשונה
 }) {
   const [openDocsLineId, setOpenDocsLineId] = useState(null);
+  // שורה בסל עם חלוקה אחת: הסעיף שלה הוא ברירת המחדל לשורה שתתווסף בהוספה המהירה
+  const budgetSource = inheritedBudgetSource(lines);
+  const [copySourceId, setCopySourceId] = useState(null);   // השורה שהחלוקה שלה מוחלת על שורות אחרות
+  const [copyPreselect, setCopyPreselect] = useState(null); // מהרמז: רק השורה החדשה מסומנת (null = כל השורות)
+  const copySource = copySourceId != null ? lines.find(l => l.id === copySourceId) : null;
   const [currentPage, setCurrentPage] = useState(1);
   const [prevLinesLength, setPrevLinesLength] = useState(lines.length);
   
@@ -154,6 +164,7 @@ export default function CheckoutLines({
               headerExpTypeId={headerExpTypeId}
               headerExpOrgId={headerExpOrgId}
               isBudgetMixed={isBudgetMixed}
+              budgetSource={budgetSource}
               headerOrg={headerOrg}
               headerBuyer={headerBuyer} 
               headerRequester={headerRequester} 
@@ -268,6 +279,10 @@ export default function CheckoutLines({
           onAddDist={onAddDist}
           onDistFieldChange={onDistFieldChange}
           onRemoveDist={onRemoveDist}
+          onCopyDists={lines.length > 1 ? (id) => { setCopyPreselect(null); setCopySourceId(id); } : undefined}
+          splitHint={splitHintFor(line, lines)}
+          onApplySplitHint={() => { const h = splitHintFor(line, lines); if (h) { setCopyPreselect([line.id]); setCopySourceId(h.sourceLineId); } }}
+          onDismissSplitHint={() => onDismissSplitHint(line.id)}
           lineMessages={lineMessages(line.id)}
           distMessages={distMessages}
           showValidation={showValidation}
@@ -349,6 +364,7 @@ export default function CheckoutLines({
               headerExpTypeId={headerExpTypeId}
               headerExpOrgId={headerExpOrgId}
               isBudgetMixed={isBudgetMixed}
+              budgetSource={budgetSource}
               headerOrg={headerOrg}
               headerBuyer={headerBuyer} 
               headerRequester={headerRequester} 
@@ -368,6 +384,21 @@ export default function CheckoutLines({
         isOpen={openDocsLineId !== null} 
         onClose={() => setOpenDocsLineId(null)} 
       />
+
+      {copySource && (
+        <CopyDistributionsModal
+          source={copySource}
+          sourceIndex={lines.findIndex(l => l.id === copySource.id) + 1}
+          lines={lines}
+          initialSelected={copyPreselect}
+          onClose={() => setCopySourceId(null)}
+          onApply={(targetIds) => {
+            const count = onCopyDistsToLines(copySource.id, targetIds);
+            setCopySourceId(null);
+            if (count > 0) showToast(count === 1 ? 'החלוקה הוחלה על שורה אחת' : `החלוקה הוחלה על ${count} שורות`);
+          }}
+        />
+      )}
 
     </div>
   );

@@ -23,6 +23,10 @@ export default function CheckoutLineRow({
   onAddDist,
   onDistFieldChange,
   onRemoveDist,
+  onCopyDists,                // (lineId) => פתיחת "החל על שורות אחרות" (רק כשיש בסל עוד שורות)
+  splitHint = null,           // רמז "השורה הקודמת מפוצלת" (splitHintFor) או null
+  onApplySplitHint,           // () => פתיחת "החל על שורות אחרות" מהשורה המפוצלת, רק על השורה הזו
+  onDismissSplitHint,         // () => הסתרת הרמז
   lineMessages = [],          // הודעות הוולידציה של השורה (כבר מסוננות לפי מה שמוצג עכשיו)
   distMessages = () => [],    // (distId) => הודעות שורת החלוקה
   showValidation = false      // הייתה לחיצה על "העבר לסבב אישורים"
@@ -95,6 +99,11 @@ export default function CheckoutLineRow({
               {fromBlanket && (
                 <span data-testid="line-blanket" title="מחיר, מטבע וספק נלקחים מהזמנת המסגרת" className="font-sans text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
                   מסגרת <bdi dir="ltr">{line.blanketPoNumber}</bdi> · שורה {line.blanketLineNum}
+                </span>
+              )}
+              {(line.distributions || []).length > 1 && (
+                <span data-testid="line-split-badge" title="השורה מפוצלת לכמה שורות חלוקה" className="whitespace-nowrap font-sans text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300">
+                  {line.distributions.length} חלוקות
                 </span>
               )}
               {showBudgetFlag && (
@@ -240,6 +249,39 @@ export default function CheckoutLineRow({
         </div>
 
       </div>
+
+      {/* רמז: השורה נוספה כשהשורה הקודמת בסל מפוצלת (מוצג גם כשהשורה מכווצת) */}
+      {splitHint && (
+        <div role="note" data-testid="split-hint" className="mx-4 mb-4 flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-2.5 rounded-xl border border-purple-200 dark:border-purple-800/60 bg-purple-50 dark:bg-purple-900/20">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5 text-purple-600 dark:text-purple-300 shrink-0 hidden sm:block" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z" />
+          </svg>
+          <div className="flex-1 text-sm text-purple-950 dark:text-purple-100 leading-relaxed">
+            <b>שורה {splitHint.sourceNumber} מפוצלת ל-{splitHint.distCount} חלוקות.</b>{' '}
+            השורה הזו קיבלה חלוקה אחת{splitHint.inheritedNumber ? `, מהסעיף של שורה ${splitHint.inheritedNumber}` : ', מברירות המחדל'}.
+            {splitHint.quantityTooSmall && (
+              <span className="block text-xs font-semibold text-amber-800 dark:text-amber-300" data-testid="split-hint-qty">
+                בכמות {splitHint.quantity} אפשר ליצור רק {splitHint.quantity === 1 ? 'חלוקה אחת' : `${splitHint.quantity} חלוקות`}. כדי להחיל את כל הפיצול, הגדל קודם את הכמות.
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onApplySplitHint}
+              className="flex items-center gap-1.5 text-xs font-black text-purple-700 dark:text-purple-300 bg-white dark:bg-gray-800 border border-purple-300 dark:border-purple-700 hover:bg-purple-100 dark:hover:bg-purple-900/40 px-3 py-2 rounded-lg transition-colors cursor-pointer"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25" />
+              </svg>
+              החל את החלוקה של שורה {splitHint.sourceNumber}
+            </button>
+            <button type="button" onClick={onDismissSplitHint} className="text-xs font-bold text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 px-2 py-2 cursor-pointer">
+              לא צריך
+            </button>
+          </div>
+        </div>
+      )}
 
       {isOpen && (
         <div className="px-4 pb-4 animate-fade-in">
@@ -537,6 +579,7 @@ export default function CheckoutLineRow({
               onAddDist={onAddDist}
               onDistFieldChange={onDistFieldChange}
               onRemoveDist={onRemoveDist}
+              onCopyToOtherLines={onCopyDists ? () => onCopyDists(line.id) : undefined}
               lineMessages={lineMessages}
               distMessages={distMessages}
             />

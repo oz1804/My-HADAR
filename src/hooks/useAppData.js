@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import data from '../data/data.json';
 import { validateCheckout, runScreen } from '../utils/validationEngine';
 import { routingContext } from '../utils/validationScreens';
@@ -8,11 +8,13 @@ import { reserveFunds, releaseFunds, fundsFailureMessage } from '../services/fun
 import { applyDecision, getActionableSteps, stepRoleLabel } from '../utils/approvalEngine';
 import { makeAction, appendActions } from '../utils/actionHistory';
 import { clearCartRouting } from '../utils/cartRouting';
+import { clearCheckoutHeader } from '../utils/checkoutDraft';
 import { findBlanketServiceItem } from '../utils/blanketAgreements';
 import { LIFECYCLE, OUTCOMES, queueRequisition, claimRequisition, finishProcessing, retryApprovalStart, canRetryApproval, demoRequestId } from '../utils/requisitionLifecycle';
 import { nextHadarNumber, nextErpNumber, formatHadarNumber, requisitionRef } from '../utils/requisitionNumbers';
 import { isDemoConcurrent } from '../services/stagingMonitorService';
 import { GENERAL_CATEGORY_ID, defaultCategoryFor, withCategory } from '../utils/categories';
+import { prepareNewCartLine, splitToastDetail } from '../utils/inheritedBudget';
 
 // ==========================================
 // הגדרות קבועות: סטטוסים ופעולות מותרות (State Machine)
@@ -158,8 +160,22 @@ const loadStoredRequisitions = () => {
     const migrated = (withNumber.lines || []).some(l => l.categoryId == null)
       ? { ...withNumber, lines: withNumber.lines.map(withCategory) }
       : withNumber;
-    return migrated.status === 'Draft' ? { ...migrated, status: REQ_STATUS.INCOMPLETE } : migrated;
+    const healed = withStepApprovers(migrated);
+    return healed.status === 'Draft' ? { ...healed, status: REQ_STATUS.INCOMPLETE } : healed;
   });
+};
+
+// צעד "ממונה ישיר" שנשמר בלי userId (בנתוני הדמו הישנים) - המאשר נלקח מהמזהה של הצעד (supervisor-5 -> 5),
+// אחרת אף אחד לא יכול לאשר את הדרישה והיא לא מופיעה ב"ממתינים לאישורך"
+const withStepApprovers = (req) => {
+  const steps = req.routingSteps || [];
+  if (!steps.some(s => s.userId == null && /^supervisor-\d+$/.test(String(s.id)))) return req;
+  return {
+    ...req,
+    routingSteps: steps.map(s => (s.userId == null && /^supervisor-\d+$/.test(String(s.id))
+      ? { ...s, kind: s.kind || 'USER', userId: Number(String(s.id).split('-')[1]) }
+      : s))
+  };
 };
 
 const getNextRequisitionId = (list) => (list.length > 0 ? Math.max(...list.map(r => r.id)) + 1 : 1);
@@ -516,7 +532,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     setCartLines(prev => {
       const newCart = typeof updaterFn === 'function' ? updaterFn(prev) : updaterFn;
       // סל ריק (שליחה, ריקון, מחיקת כל השורות) - גם סבב המאשרים שנשמר לסל נמחק
-      if (currentUser && newCart.length === 0) clearCartRouting(currentUser.id);
+      if (currentUser && newCart.length === 0) { clearCartRouting(currentUser.id); clearCheckoutHeader(currentUser.id); }
       if (currentUser) {
         const storedCarts = JSON.parse(localStorage.getItem('appCarts')) || {};
         storedCarts[currentUser.id] = newCart;
@@ -524,6 +540,13 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       }
       return newCart;
     });
+  };
+
+  // השורות כפי שנערכו במסך הסל (כמויות, חלוקות, ארגון, תאריכים...) נשמרות בסל וב-localStorage,
+  // כדי שלא יאבדו ביציאה מהמסך או ברענון. שורות זהות - בלי שמירה (מונע לולאה בין הסל למסך)
+  const syncCartLines = (lines) => {
+    if (!Array.isArray(lines) || lines.length === 0) return;
+    updateCartAndSave(prev => (JSON.stringify(prev) === JSON.stringify(lines) ? prev : lines));
   };
 
   // שמירת מצב העריכה גם ב-LocalStorage (לכל משתמש בנפרד)
@@ -600,8 +623,10 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
         expenditureOrgId: globalDestType === 'Inventory' ? '' : globalExpOrg 
       }]
     };
-    updateCartAndSave(prev => [...prev, newLine]);
-    showToast(editingRequisition ? `הפריט נוסף לדרישה ${editingRef}` : 'הפריט נוסף לסל בהצלחה!');
+    // סעיף תקציבי: מהשורה הקיימת בסל עם חלוקה אחת, אם יש (לפני ברירות המחדל של המשתמש)
+    const splitDetail = splitToastDetail(cartLinesRef.current);   // השורה הקודמת מפוצלת? (לשורה נוספת בהודעה)
+    updateCartAndSave(prev => [...prev, prepareNewCartLine(newLine, prev, lockedLinesRef.current)]);
+    showToast(editingRequisition ? `הפריט נוסף לדרישה ${editingRef}` : 'הפריט נוסף לסל בהצלחה!', 'success', splitDetail);
   };
 
   const handleAddToCartItem = (itemId, quantity) => {
@@ -675,8 +700,10 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
         expenditureOrgId: globalExpOrg
       }]
     };
-    updateCartAndSave(prev => [...prev, newLine]);
-    showToast(editingRequisition ? `השירות נוסף לדרישה ${editingRef}` : 'השירות מהזמנת המסגרת נוסף לסל!');
+    // סעיף תקציבי: מהשורה הקיימת בסל עם חלוקה אחת, אם יש (לפני ברירות המחדל של המשתמש)
+    const splitDetail = splitToastDetail(cartLinesRef.current);   // השורה הקודמת מפוצלת? (לשורה נוספת בהודעה)
+    updateCartAndSave(prev => [...prev, prepareNewCartLine(newLine, prev, lockedLinesRef.current)]);
+    showToast(editingRequisition ? `השירות נוסף לדרישה ${editingRef}` : 'השירות מהזמנת המסגרת נוסף לסל!', 'success', splitDetail);
   };
 
   const handleQuickOrderBlanketService = (entryId, quantity) => {
@@ -727,8 +754,10 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
         expenditureOrgId: lineData.destinationType === 'Inventory' ? '' : globalExpOrg 
       }]
     };
-    updateCartAndSave(prev => [...prev, newLine]);
-    showToast(editingRequisition ? `פריט חופשי נוסף לדרישה ${editingRef}` : 'פריט חופשי נוסף לסל בהצלחה!');
+    // סעיף תקציבי: מהשורה הקיימת בסל עם חלוקה אחת, אם יש (לפני ברירות המחדל של המשתמש)
+    const splitDetail = splitToastDetail(cartLinesRef.current);   // השורה הקודמת מפוצלת? (לשורה נוספת בהודעה)
+    updateCartAndSave(prev => [...prev, prepareNewCartLine(newLine, prev, lockedLinesRef.current)]);
+    showToast(editingRequisition ? `פריט חופשי נוסף לדרישה ${editingRef}` : 'פריט חופשי נוסף לסל בהצלחה!', 'success', splitDetail);
   };
 
   const handleQuickOrderNonCatalog = (lineData) => {
@@ -750,7 +779,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
         functionalAmount: (newLineData.unitPrice || 0) * d.quantity * rate
       }))
     };
-    updateCartAndSave(prev => [...prev, { ...withCategory(newLine), lineNumber: prev.length + 1 }]);
+    // הוספה מהירה בסל: הסעיף כבר נבחר בטופס - רק סימון הרמז אם השורה הקודמת מפוצלת
+    updateCartAndSave(prev => [...prev, { ...prepareNewCartLine(withCategory(newLine), prev, [], { inheritBudget: false }), lineNumber: prev.length + 1 }]);
     showToast('השורה נוספה לסל בהצלחה!');
   };
 
@@ -799,6 +829,13 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
 
   // דרישה שאושרה בעריכה: השורות המאושרות מוצגות בסל לקריאה בלבד
   const editingLockedLines = isAmendment(editingRequisition) ? lockedLinesOf(editingRequisition) : [];
+  // השורות המאושרות גם ב-ref, כדי שהוספת שורה תוכל לרשת מהן סעיף תקציבי (withInheritedBudget)
+  // בלי לקרוא ערך של הרינדור מתוך פונקציית העדכון של הסל
+  const lockedLinesRef = useRef([]);
+  useEffect(() => { lockedLinesRef.current = editingLockedLines; }, [editingLockedLines]);
+  // הסל העדכני ב-ref - לבדיקה בזמן ההוספה אם השורה הקודמת מפוצלת (להודעה)
+  const cartLinesRef = useRef([]);
+  useEffect(() => { cartLinesRef.current = cartLines; }, [cartLines]);
 
   // מספר הד"ר שיוצג בכותרת ה-Checkout: המספר הקיים בעריכה, או המספר הבא בתור
   const nextRequisitionNumber = editingRequisition
@@ -860,7 +897,8 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
 
   // שליחה/שמירה מתוך ה-Checkout: יוצר דרישה חדשה, או מעדכן את הדרישה שבעריכה.
   // בשליחה לאישור: בדיקת תקציב ושריון. אם השריון נכשל - הדרישה לא נשמרת ומוחזרת שגיאה
-  const handleCheckoutSubmit = async (headerData, finalLines, emptyCart, routingSteps = [], status = REQ_STATUS.INCOMPLETE, { validationWarnings = [] } = {}) => {
+  // approvers: טבלת המאשרים מהמגירה (approversForStaging) - נשמרת בהודעת הדרישה (staging.approvers)
+  const handleCheckoutSubmit = async (headerData, finalLines, emptyCart, routingSteps = [], status = REQ_STATUS.INCOMPLETE, { validationWarnings = [], approvers = [] } = {}) => {
     // הגנה נוספת: אין העברה לסבב אישורים כשיש הודעה חוסמת (סעיף תקציבי חסר או לא תקין וכו')
     if (status === REQ_STATUS.IN_PROCESS && validateCheckout({ rules: loadValidationRulesSync(), header: headerData, lines: finalLines }).all.some(m => m.severity === 'ERROR')) {
       showToast('לא ניתן להעביר לסבב: יש בדרישה שדות שצריך לתקן');
@@ -885,7 +923,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       headerData, lines: finalLines, status: finalStatus, routingSteps
     });
     const { list } = upserted;
-    const requisition = isSend ? queueRequisition(upserted.requisition) : upserted.requisition;
+    const requisition = isSend ? queueRequisition(upserted.requisition, undefined, { approvers }) : upserted.requisition;
 
     const actions = [];
     if (isNew) actions.push(makeAction('CREATE', { userId: currentUser.id }));
@@ -1151,6 +1189,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     handleSaveNonCatalogFavorite,
     handleRemoveNonCatalogFavorite,
     cartLines,
+    syncCartLines,
     updateCartAndSave,
     updateLineQty,
     clearCart,

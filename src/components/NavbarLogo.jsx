@@ -1,8 +1,9 @@
 import React from 'react';
 
-export default function NavbarLogo() {
+// לחיצה על הלוגו מחזירה לדף הבית (כמו באתרי קניות)
+export default function NavbarLogo({ onClick }) {
   return (
-    <div className="flex items-center gap-1 sm:gap-3 select-none">
+    <button type="button" onClick={onClick} aria-label='הד"ר - לדף הבית' title="לדף הבית" className="flex items-center gap-1 sm:gap-3 select-none cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
       {/* אייקון קטן למובייל (w-6 h-6), גדול לדסקטופ */}
       <div className="flex items-center justify-center w-6 h-6 sm:w-10 sm:h-10 rounded-md sm:rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-md shadow-blue-500/20 shrink-0">
         <svg 
@@ -27,6 +28,6 @@ export default function NavbarLogo() {
         </span>
         {/* הטקסט "(הזנת דרישות רכש)" הוסר כדי לפנות מקום לשורת החיפוש */}
       </div>
-    </div>
+    </button>
   );
 }

@@ -21,6 +21,7 @@ import WelcomeModal from './components/WelcomeModal';
 import PendingApprovals from './components/PendingApprovals';
 import AdminConsole from './components/Admin/AdminConsole';
 import Sidebar from './components/Sidebar';
+import HomeDashboard from './components/Home/HomeDashboard';
 import ProjectCheck from './components/Tools/ProjectCheck';
 import ItemStatusCheck from './components/Tools/ItemStatusCheck';
 import RequisitionTrackingReport from './components/Tools/RequisitionTrackingReport';
@@ -37,13 +38,14 @@ function App() {
   const [viewPayload, setViewPayload] = useState(null);
   const [isNonCatalogOpen, setIsNonCatalogOpen] = useState(false);
   const [showOrgPrompt, setShowOrgPrompt] = useState(false);
-  const [toast, setToast] = useState({ show: false, message: '', tone: 'success' });
+  const [toast, setToast] = useState({ show: false, message: '', tone: 'success', detail: '' });
   const [userRoles, setUserRoles] = useState([]); // תפקידי ה-UMX של המשתמש המחובר
 
   // tone: 'success' (ברירת מחדל) או 'error' - אייקון אדום, ומוצגת קצת יותר זמן
-  const showToast = (message, tone = 'success') => {
-    setToast({ show: true, message, tone });
-    setTimeout(() => setToast(t => ({ ...t, show: false })), tone === 'error' ? 5000 : 3000);
+  // detail: שורה נוספת מתחת להודעה (למשל "השורה הקודמת בסל מפוצלת...") - ההודעה נשארת יותר זמן
+  const showToast = (message, tone = 'success', detail = '') => {
+    setToast({ show: true, message, tone, detail: detail || '' });
+    setTimeout(() => setToast(t => ({ ...t, show: false })), tone === 'error' || detail ? 6000 : 3000);
   };
 
   // שגיאה בקריאה ל-API (כשהשירות עובד מול שרת ה-NestJS) - הודעה קופצת עם המלל שהשרת החזיר
@@ -139,17 +141,25 @@ function App() {
         showToast={showToast}
       />
       
-      {/* סרגל הצד (מחשב) ליד התוכן */}
-      <div className="flex items-start">
+      {/* סרגל הצד (מחשב) ליד התוכן: עמודה לכל גובה העמוד, והקישורים שבה נצמדים לראש המסך */}
+      <div className="flex items-stretch" style={{ minHeight: 'calc(100vh - var(--hadar-header-h, 73px))' }}>
       <Sidebar currentView={currentView} onNavigate={handleNavigate} userRoles={userRoles} />
 
       {/* הדוח רחב (כ-25 עמודות) - מקבל יותר רוחב מהמסכים הרגילים */}
       <main className={`flex-1 min-w-0 p-6 mx-auto pb-24 ${currentView === 'req-tracking' ? 'max-w-[1800px]' : 'max-w-7xl'}`}>
         {currentView === 'home' && (
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-8 mt-6">
-            <h2 className="text-2xl font-semibold mb-4 border-b pb-4 border-gray-100 dark:border-gray-700">לוח בקרה</h2>
-            <p className="text-lg">התחברת בהצלחה בתור <strong dir="ltr">{currentUser.username}</strong>!</p>
-          </div>
+          <HomeDashboard
+            currentUser={currentUser}
+            myRequisitions={appData.myRequisitions}
+            pendingApprovals={appData.pendingApprovals}
+            cartLines={appData.cartLines}
+            lockedLines={appData.editingLockedLines}
+            editingRequisition={appData.editingRequisition}
+            favoriteItems={appData.favoriteItems}
+            globalOrg={appData.globalOrg}
+            onNavigate={handleNavigate}
+            onAddToCart={appData.handleAddToCartItem}
+          />
         )}
 
         {currentView === 'success' && viewPayload && (
@@ -196,7 +206,8 @@ function App() {
             onCancelLine={appData.cancelRequisitionLine}
             onNavigate={handleNavigate}
             onBackToHome={() => handleNavigate('home')}
-            selectedId={viewPayload}
+            selectedId={viewPayload && typeof viewPayload === 'object' ? null : viewPayload}
+            initialStatusFilter={viewPayload?.statusFilter || 'ALL'}
             onSelect={(id) => handleNavigate('requisitions', id)}
             onOpenDoc={(doc, fromRequisitionId, focusPoLineId) => openPoDoc(doc, { view: 'requisitions', payload: fromRequisitionId }, focusPoLineId)}
           />
@@ -317,6 +328,9 @@ function App() {
             lockedLines={appData.editingLockedLines}
             onCancelLockedLine={appData.cancelRequisitionLine}
             onAddLineToCart={appData.addCheckoutLine}
+            onSyncCartLines={appData.syncCartLines}
+            onOpenPreferredApprovers={() => handleNavigate('preferred-approvers')}
+            showToast={showToast}
           />
 )}
       </main>
@@ -355,7 +369,10 @@ function App() {
             </svg>
           </div>
         )}
-        <span className="font-bold text-sm">{toast.message}</span>
+        <div className="max-w-md">
+          <span className="block font-bold text-sm">{toast.message}</span>
+          {toast.detail && <span className="block text-xs text-gray-300 mt-0.5" data-testid="toast-detail">{toast.detail}</span>}
+        </div>
       </div>
 
       <WelcomeModal

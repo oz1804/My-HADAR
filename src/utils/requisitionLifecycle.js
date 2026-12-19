@@ -39,7 +39,8 @@ export const canRetryApproval = (req) =>
 const stamp = (req, now, patch) => ({ ...req, ...patch, lastUpdateDate: now });
 
 // שליחה: הדרישה נכתבת לטבלת ה-staging. ניסיון חדש מאפס את השגיאות של הניסיון הקודם (הן נשארות ביומן)
-export const queueRequisition = (req, now = new Date().toISOString()) => {
+// extra: שדות נוספים להודעת הדרישה - approvers: טבלת המאשרים (מי מהד"ר ומי הוסר, ראו approverList.js)
+export const queueRequisition = (req, now = new Date().toISOString(), extra = {}) => {
   const prev = req.staging || {};
   return stamp(req, now, {
     status: LIFECYCLE.RECEIVED,
@@ -49,7 +50,8 @@ export const queueRequisition = (req, now = new Date().toISOString()) => {
       requestId: null,
       errors: [],
       approvalAttempts: 0,
-      approvalErrors: []
+      approvalErrors: [],
+      approvers: Array.isArray(extra.approvers) ? extra.approvers : (prev.approvers || [])
     }
   });
 };

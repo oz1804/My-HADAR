@@ -3,7 +3,7 @@ import data from '../data/data.json';
 import { toolAllowed } from '../utils/toolAccess';
 
 // ==========================================
-// סרגל הצד (מחשב, מרוחב lg ומעלה): קבוע בצד ימין, מתחת לסרגל העליון, וגולל עם הדף.
+// סרגל הצד (מחשב, מרוחב lg ומעלה): עמודה בצד ימין לכל גובה העמוד; הקישורים נצמדים לראש המסך.
 // אפשר לכווץ אותו לפס אייקונים; הבחירה נשמרת בדפדפן (appSidebarCollapsed).
 // בטלפון ובמסכים צרים הוא לא מוצג, והפריטים שלו נמצאים בתפריט ההמבורגר.
 // כדי להעביר לכאן פריט נוסף מהסרגל העליון - מוסיפים אותו ל-buildSections.
@@ -12,6 +12,7 @@ import { toolAllowed } from '../utils/toolAccess';
 const STORAGE_KEY = 'appSidebarCollapsed';
 
 const ICONS = {
+  home: 'm2.25 12 8.954-8.955a1.126 1.126 0 0 1 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25',
   list: 'M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z',
   book: 'M12 6.042A8.967 8.967 0 0 0 6 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 0 1 6 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 0 1 6-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0 0 18 18a8.967 8.967 0 0 0-6 2.292m0-14.25v14.25',
   guide: 'M4.26 10.147a60.438 60.438 0 0 0-.491 6.347A48.62 48.62 0 0 1 12 20.904a48.62 48.62 0 0 1 8.232-4.41 60.46 60.46 0 0 0-.491-6.347m-15.482 0a50.636 50.636 0 0 0-2.658-.813A59.906 59.906 0 0 1 12 3.493a59.903 59.903 0 0 1 10.399 5.84c-.896.248-1.783.52-2.658.814m-15.482 0A50.717 50.717 0 0 1 12 13.489a50.702 50.702 0 0 1 7.74-3.342',
@@ -48,7 +49,10 @@ const toolItems = (userRoles) => (data.toolLinks || [])
 const buildSections = (userRoles) => [
   {
     id: 'main',
-    items: [{ id: 'requisitions', label: 'הדרישות שלי', icon: 'list', view: 'requisitions', activeViews: ['requisitions'] }]
+    items: [
+      { id: 'home', label: 'דף הבית', icon: 'home', view: 'home', activeViews: ['home'] },
+      { id: 'requisitions', label: 'הדרישות שלי', icon: 'list', view: 'requisitions', activeViews: ['requisitions'] }
+    ]
   },
   {
     id: 'knowledge',
@@ -113,11 +117,15 @@ export default function Sidebar({ currentView, onNavigate, userRoles = [] }) {
     return next;
   });
 
+  // העמודה הלבנה נמתחת לכל גובה העמוד (aside), והתוכן שבה נצמד לראש המסך כשגוללים
   return (
     <aside
+      className={`hidden lg:block shrink-0 z-30 bg-white dark:bg-gray-800 border-e border-gray-100 dark:border-gray-700 transition-[width] duration-200 ${collapsed ? 'w-16' : 'w-56'}`}
+    >
+    <div
       data-testid="sidebar"
       data-collapsed={collapsed ? 'true' : 'false'}
-      className={`hidden lg:flex flex-col shrink-0 sticky self-start z-30 bg-white dark:bg-gray-800 border-e border-gray-100 dark:border-gray-700 transition-[width] duration-200 ${collapsed ? 'w-16' : 'w-56'}`}
+      className="sticky flex flex-col"
       style={{ top: 'var(--hadar-header-h, 73px)', height: 'calc(100vh - var(--hadar-header-h, 73px))' }}
     >
       <nav aria-label="ניווט ראשי" className="flex-1 overflow-y-auto overflow-x-hidden p-2 pt-4">
@@ -168,6 +176,7 @@ export default function Sidebar({ currentView, onNavigate, userRoles = [] }) {
           {!collapsed && <span>כיווץ</span>}
         </button>
       </div>
+    </div>
     </aside>
   );
 }

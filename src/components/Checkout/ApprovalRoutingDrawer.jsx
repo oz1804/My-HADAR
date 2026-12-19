@@ -2,23 +2,29 @@ import { useState, useEffect, useMemo } from 'react';
 import data from '../../data/data.json';
 import { getApprovalConfig } from '../../services/approvalConfigService';
 import { checkFunds, fundsFailureMessage } from '../../services/fundsService';
-import { buildApprovalList, suggestKeyMemberSteps, departedKeyMembers, requiredStepGroups, isGroupMember, isUserActive, leftOrgText } from '../../utils/approvalEngine';
+import { buildApprovalList, isUserActive, leftOrgText, userDisplayName } from '../../utils/approvalEngine';
 import { runScreen, hasBlocking } from '../../utils/validationEngine';
 import { routingContext } from '../../utils/validationScreens';
 import { useValidationRules } from '../../hooks/validationRulesContext';
 import ValidationSummary from '../Validation/ValidationSummary';
 import { loadCartRouting, saveCartRouting, clearCartRouting } from '../../utils/cartRouting';
+import { requisitionBuyerId } from '../../utils/requisitionBuyer';
+import { approversForStaging, isDefaultSource } from '../../utils/approverList';
+
+// ==========================================
+// סבב המאשרים (הסבב עצמו נקבע ב-EBS לפי ה-AME):
+// 1. "מאשרים מהד"ר" - הרשימה המועדפת של המבקש, ואם אין - הממונה הישיר. אפשר להסיר, לגרור ולהוסיף.
+//    מי שהוסר נעלם מהרשימה; בהודעת הדרישה הוא נשלח עם "הוסר = TRUE" (approversForStaging).
+//    מי שנוסף נכנס אחרי המאשרים מהד"ר ולפני קבוצות האישור.
+// 2. "הסבב דורש אישור של הקבוצות הבאות" - קבוצות האישור (שיקוף של ה-AME) עם החברים, לקריאה בלבד,
+//    והקניין של הדרישה (requisitionBuyerId).
+// ==========================================
 
 const money = (n) => `₪${(Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const MEMBERS_PAGE_SIZE = 5;
 
-// צבעי כרטיסייה לפי מקור הצעד
-const TONES = {
-  manual: { ring: 'border-indigo-500', num: 'text-indigo-600 dark:text-indigo-400', avatar: 'from-indigo-100 to-blue-100 dark:from-indigo-900/40 dark:to-blue-900/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/50', label: 'text-indigo-600 dark:text-indigo-400', drag: 'border-indigo-400 border-dashed bg-indigo-50/50 dark:bg-indigo-900/30' },
-  rule: { ring: 'border-teal-500', num: 'text-teal-600 dark:text-teal-400', avatar: 'from-teal-100 to-cyan-100 dark:from-teal-900/40 dark:to-cyan-900/40 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800/50', label: 'text-teal-600 dark:text-teal-400' },
-  buyer: { ring: 'border-purple-500', num: 'text-purple-600 dark:text-purple-400', avatar: 'from-purple-100 to-pink-100 dark:from-purple-900/40 dark:to-pink-900/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800/50', label: 'text-purple-600 dark:text-purple-400' }
-};
-// ממונה הכספים מהפרויקט נקבע לפי חוק (בצבע החוקים), אבל המבקש יכול להזיז או להסיר אותו
-const toneOf = (step) => (step.source === 'RULE' || step.source === 'KEY_MEMBER' ? TONES.rule : step.source === 'BUYER' ? TONES.buyer : TONES.manual);
+// התווית מעל השם, לפי מקור המאשר
+const SOURCE_LABEL = { PREFERRED: 'מהרשימה המועדפת', SUPERVISOR: 'הממונה הישיר', ADHOC: 'נוסף ידנית' };
 
 const userStep = (u, source, title) => ({
   id: `${source.toLowerCase()}-${u.id}-${Math.random().toString(36).slice(2, 8)}`,
@@ -26,28 +32,13 @@ const userStep = (u, source, title) => ({
   source,
   userId: u.id,
   title,
-  name: `${u.firstName} ${u.lastName || ''}`.trim(),
+  name: userDisplayName(u),
   role: u.job || 'צוות ארגוני',
   status: 'pending'
 });
+const DEFAULT_TITLE = { PREFERRED: 'אישור מועדף', SUPERVISOR: 'אישור ממונה ישיר', ADHOC: 'מאשר נוסף' };
 
-// צעדים מהחוק (Primary Planner של הפרויקט) נכנסים לרשימה שהמבקש עורך:
-// משתמש שכבר ברשימה מקבל את הסימון והסיבה, ומי שלא - נוסף בסוף הרשימה.
-// מאשר אחר ברשימה שחבר בקבוצה הנדרשת נחשב גם הוא כמאשר מהקבוצה
-const mergeKeyMembers = (prev, suggested, groupCodes, config) => {
-  const marked = prev.map(step => {
-    if (step.requiredGroupCode || step.kind !== 'USER') return step;
-    const fromRule = suggested.find(sg => String(sg.userId) === String(step.userId));
-    // own - מה שהמבקש בחר, כדי שבשמירת הסבב לסל יישמר המאשר שלו ולא רק הסימון מהפרויקט
-    if (fromRule) return { ...step, own: { source: step.source, title: step.title }, source: fromRule.source, requiredGroupCode: fromRule.requiredGroupCode, title: fromRule.title, reasons: fromRule.reasons };
-    const group = groupCodes.find(code => isGroupMember(step.userId, code, config));
-    return group ? { ...step, requiredGroupCode: group } : step;
-  });
-  const added = suggested.filter(sg => !marked.some(step => String(step.userId) === String(sg.userId)));
-  return [...marked, ...added];
-};
-
-// סיבת הכניסה לסבב: "שורות 1, 3 · אוגר זיכרון" / שם החוק לחוק ברמת הכותרת
+// סיבת הכניסה של קבוצה לסבב: "שורות 1, 3 · אוגר זיכרון" / שם החוק לחוק ברמת הכותרת
 const reasonText = (r) => {
   const lines = r.lineNumbers?.length ? `${r.lineNumbers.length > 1 ? 'שורות' : 'שורה'} ${[...r.lineNumbers].sort((a, b) => a - b).join(', ')}` : '';
   return [lines, r.detail || (!lines ? r.ruleName : '')].filter(Boolean).join(' · ');
@@ -63,33 +54,33 @@ const ErrorBox = ({ title, messages }) => (
   </div>
 );
 
+const LockIcon = ({ className = 'w-5 h-5' }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={className} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
+);
+
 // מאשר שלא נכנס לסבב כי עזב את הארגון - מוצג למבקש למידע
-const skippedEntry = (user, why) => ({ userId: user.id, name: `${user.firstName} ${user.lastName || ''}`.trim(), why, leftText: leftOrgText(user) });
+const skippedEntry = (user, why) => ({ userId: user.id, name: userDisplayName(user), why, leftText: leftOrgText(user) });
 
 // ברירת המחדל: רשימת המאשרים המועדפת של המשתמש, ואם אין - הממונה הישיר.
-// עובד שעזב את הארגון לא נכנס לסבב: מחזיר { steps, skipped }
-const defaultManualSteps = (currentUser) => {
-    const initialSteps = [];
-    const skipped = [];
-    // קריאת רשימת מאשרים מועדפת מהזיכרון
-    const storedPrefs = JSON.parse(localStorage.getItem('appPreferences')) || {};
-    const userPrefs = storedPrefs[currentUser.id] || {};
-    const preferredApprovers = userPrefs.preferredApprovers || [];
-
-    if (preferredApprovers.length > 0) {
-      preferredApprovers.forEach(userId => {
-        const approverObj = data.users.find(u => String(u.id) === String(userId));
-        if (approverObj && !isUserActive(approverObj)) skipped.push(skippedEntry(approverObj, 'מאשר מועדף'));
-        else if (approverObj) initialSteps.push(userStep(approverObj, 'PREFERRED', 'אישור מועדף'));
-      });
-    }
-    if (initialSteps.length === 0) {
-      // Fallback לממונה הישיר אם אין רשימה (או שכל המאשרים ברשימה עזבו את הארגון)
-      const supervisor = data.users.find(u => u.id === currentUser.supervisor);
-      if (supervisor && !isUserActive(supervisor)) skipped.push(skippedEntry(supervisor, 'ממונה ישיר'));
-      else if (supervisor) initialSteps.push(userStep(supervisor, 'SUPERVISOR', 'אישור ממונה ישיר'));
-    }
-    return { steps: initialSteps, skipped };
+// עובד שעזב את הארגון לא נכנס לסבב: מחזיר { steps, skipped, source }
+const defaultSteps = (currentUser) => {
+  const steps = [];
+  const skipped = [];
+  const storedPrefs = (() => {
+    try { return JSON.parse(localStorage.getItem('appPreferences')) || {}; } catch { return {}; }
+  })();
+  const preferred = storedPrefs[currentUser.id]?.preferredApprovers || [];
+  preferred.forEach(userId => {
+    const u = data.users.find(x => String(x.id) === String(userId));
+    if (u && !isUserActive(u)) skipped.push(skippedEntry(u, 'מאשר מועדף'));
+    else if (u) steps.push(userStep(u, 'PREFERRED', DEFAULT_TITLE.PREFERRED));
+  });
+  if (steps.length > 0) return { steps, skipped, source: 'PREFERRED' };
+  // אין רשימה מועדפת (או שכל המאשרים בה עזבו את הארגון) - הממונה הישיר
+  const supervisor = data.users.find(u => u.id === currentUser.supervisor);
+  if (supervisor && !isUserActive(supervisor)) skipped.push(skippedEntry(supervisor, 'ממונה ישיר'));
+  else if (supervisor) steps.push(userStep(supervisor, 'SUPERVISOR', DEFAULT_TITLE.SUPERVISOR));
+  return { steps, skipped, source: 'SUPERVISOR' };
 };
 
 // סבב שנשמר לסל: המאשרים שהמבקש קבע, בסדר שקבע (משתמש שכבר לא קיים - לא נטען; מי שעזב את הארגון - לא נכנס)
@@ -99,23 +90,72 @@ const restoredSteps = (saved) => {
     const u = data.users.find(x => String(x.id) === String(s.userId));
     if (!u) return [];
     if (!isUserActive(u)) { skipped.push(skippedEntry(u, 'מהסבב שנשמר בסל')); return []; }
-    const step = userStep(u, s.source, s.title);
-    return [s.requiredGroupCode ? { ...step, requiredGroupCode: s.requiredGroupCode } : step];
+    return [userStep(u, s.source, s.title || DEFAULT_TITLE[s.source] || DEFAULT_TITLE.ADHOC)];
   });
   return { steps, skipped };
 };
 
-export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, lines, validationMessages = [], headerBuyer, headerOrg, editingRequisitionId, onSubmitApproval }) {
+// חברי קבוצה בשורות (שם ותפקיד), 5 בכל עמוד. בקבוצה טורית - ממוספרים לפי סדר האישור
+function GroupMembers({ memberIds = [], serial = false }) {
+  const [page, setPage] = useState(0);
+  const members = memberIds.map(id => data.users.find(u => String(u.id) === String(id))).filter(Boolean);
+  if (members.length === 0) return null;
+  const pageCount = Math.ceil(members.length / MEMBERS_PAGE_SIZE);
+  const current = Math.min(page, pageCount - 1);
+  const first = current * MEMBERS_PAGE_SIZE;
+  const shown = members.slice(first, first + MEMBERS_PAGE_SIZE);
+  return (
+    <div className="mt-2" data-testid="group-members">
+      <ul className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 divide-y divide-gray-100 dark:divide-gray-700/60">
+        {shown.map((u, i) => (
+          <li key={u.id} className="flex items-center gap-2 px-3 py-1.5" data-testid="group-member">
+            {serial && <span className="w-4 text-[11px] font-black text-teal-600 dark:text-teal-400 text-center shrink-0" data-testid="member-order">{first + i + 1}</span>}
+            <span className="w-6 h-6 rounded-full bg-teal-50 dark:bg-teal-900/30 text-teal-700 dark:text-teal-300 text-[11px] font-black flex items-center justify-center shrink-0">{u.firstName?.charAt(0) || '?'}</span>
+            <span className="text-sm font-bold text-gray-900 dark:text-white truncate">{userDisplayName(u)}</span>
+            <span className="ms-auto text-xs text-gray-500 dark:text-gray-400 truncate">{u.job || ''}</span>
+          </li>
+        ))}
+      </ul>
+      {pageCount > 1 && (
+        <nav aria-label="דפדוף בחברי הקבוצה" className="flex items-center gap-1 mt-1.5" data-testid="group-pager">
+          <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 me-auto" data-testid="group-pager-info">
+            מציג {first + 1}–{Math.min(first + MEMBERS_PAGE_SIZE, members.length)} מתוך {members.length}
+          </span>
+          <button type="button" onClick={() => setPage(Math.max(0, current - 1))} aria-disabled={current === 0} aria-label="הקודם"
+            className={`w-6 h-6 rounded-md border flex items-center justify-center ${current === 0 ? 'border-gray-100 text-gray-300 dark:border-gray-800 dark:text-gray-600 cursor-default' : 'border-gray-300 text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 cursor-pointer'}`}>
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-3 h-3" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
+          </button>
+          {Array.from({ length: pageCount }, (_, i) => (
+            <button key={i} type="button" onClick={() => setPage(i)} aria-current={i === current ? 'page' : undefined} aria-label={`עמוד ${i + 1}`}
+              className={`min-w-6 h-6 px-1 rounded-md border text-[11px] font-black cursor-pointer ${i === current ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700'}`}>
+              {i + 1}
+            </button>
+          ))}
+          <button type="button" onClick={() => setPage(Math.min(pageCount - 1, current + 1))} aria-disabled={current === pageCount - 1} aria-label="הבא"
+            className={`w-6 h-6 rounded-md border flex items-center justify-center ${current === pageCount - 1 ? 'border-gray-100 text-gray-300 dark:border-gray-800 dark:text-gray-600 cursor-default' : 'border-gray-300 text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 cursor-pointer'}`}>
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-3 h-3" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
+          </button>
+        </nav>
+      )}
+    </div>
+  );
+}
+
+// מספר השלב על הציר
+const StageDot = ({ n, tone }) => (
+  <span className={`w-6 h-6 rounded-full border-2 bg-white dark:bg-gray-800 flex items-center justify-center text-[10px] font-black shrink-0 ${tone}`}>{n}</span>
+);
+
+export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, lines, validationMessages = [], headerOrg, editingRequisitionId, onSubmitApproval, onOpenPreferredApprovers }) {
   // המגירה מורכבת מחדש בכל פתיחה, ולכן המצב ההתחלתי מחושב פעם אחת כאן.
   // סבב שהמשתמש ערך נשמר לסל (localStorage) עד השליחה, ונטען במקום ברירת המחדל
   const [savedRouting] = useState(() => loadCartRouting(currentUser.id));
-  const [initial] = useState(() => (savedRouting ? restoredSteps(savedRouting) : defaultManualSteps(currentUser)));
-  const [manualSteps, setManualSteps] = useState(initial.steps);
-  // מאשרים שלא נכנסו לסבב כי עזבו את הארגון (מועדף, ממונה ישיר, סבב שמור, בעל תפקיד בפרויקט)
-  const [skippedApprovers, setSkippedApprovers] = useState(initial.skipped);
-  // ממוני כספים מהפרויקט שהמבקש הסיר - לא מוחזרים לסבב בפתיחה הבאה
-  const [dismissedUserIds, setDismissedUserIds] = useState(() => savedRouting?.dismissedUserIds || []);
-  // הסבב נערך (או נטען מהסל) - ולכן נשמר לסל
+  const [defaults] = useState(() => defaultSteps(currentUser));
+  const [initial] = useState(() => (savedRouting ? restoredSteps(savedRouting) : defaults));
+  const [hadarSteps, setHadarSteps] = useState(initial.steps);
+  // מהרשימה המועדפת / הממונה שהוסרו - נעלמים מהרשימה, ונשלחים בהודעה עם "הוסר = TRUE"
+  const [removed, setRemoved] = useState(() => savedRouting?.removed || []);
+  const [skippedApprovers] = useState(initial.skipped || []);
   const [isCustomized, setIsCustomized] = useState(!!savedRouting);
   const [selectedUserToAdd, setSelectedUserToAdd] = useState('');
   const [draggedIndex, setDraggedIndex] = useState(null);
@@ -126,117 +166,95 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
   const [loadError, setLoadError] = useState(null);
   const validationRules = useValidationRules();
 
-  // הגדרות הסבב ובדיקת התקציב - דרך שכבת השירותים
+  // הגדרות הסבב (שיקוף קבוצות ה-AME) ובדיקת התקציב - דרך שכבת השירותים
   useEffect(() => {
     let cancelled = false;
     Promise.all([getApprovalConfig(), checkFunds(lines, { excludeRequisitionId: editingRequisitionId })]).then(([cfg, fundsResult]) => {
       if (cancelled) return;
       setConfig(cfg);
       setFunds(fundsResult);
-      // ממונה הכספים מהפרויקט (Primary Planner) - נכנס לרשימה שהמבקש יכול לסדר ולהסיר.
-      // בסבב שנשמר לסל: מי שהמבקש הסיר לא חוזר, וממונה מפרויקט שכבר לא בשורות יוצא מהסבב
-      const suggested = suggestKeyMemberSteps({ lines, headerOrg, requesterId: currentUser.id, config: cfg })
-        .filter(sg => !dismissedUserIds.map(String).includes(String(sg.userId)));
-      const departedPlanners = departedKeyMembers({ lines, headerOrg, requesterId: currentUser.id, config: cfg })
-        .map(d => ({ userId: d.userId, name: d.name, why: `${d.roleLabel} ב${d.projects.length > 1 ? 'פרויקטים' : 'פרויקט'} ${d.projects.join(', ')}`, leftText: d.leftText }));
-      if (departedPlanners.length) setSkippedApprovers(prev => [...prev.filter(p => !departedPlanners.some(d => d.userId === p.userId && d.why === p.why)), ...departedPlanners]);
-      setManualSteps(prev => mergeKeyMembers(
-        prev.filter(step => step.source !== 'KEY_MEMBER' || suggested.some(sg => String(sg.userId) === String(step.userId))),
-        suggested, requiredStepGroups(cfg), cfg
-      ));
     }, (err) => {
-      // שגיאה מה-API: הסבב לא נטען, ולכן אי אפשר לשלוח. ההודעה מוצגת במגירה
       if (!cancelled) setLoadError(err?.message || 'לא ניתן לטעון את סבב המאשרים.');
     });
     return () => { cancelled = true; };
-    // המגירה נטענת פעם אחת לכל פתיחה; שינוי בשורות מגיע עם מגירה חדשה
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lines, editingRequisitionId]);
 
-  // רשימת המאשרים המלאה: הידניים + קבוצות לפי החוקים + קניינים
+  const buyerId = useMemo(() => requisitionBuyerId(lines), [lines]);
+
+  // הסבב המלא: המאשרים מהד"ר, הקבוצות לפי החוקים, והקניין של הדרישה
   const { steps: routingSteps, errors: routingErrors } = useMemo(() => {
-    if (!config) return { steps: manualSteps.map((s, i) => ({ ...s, stage: i + 1 })), errors: [] };
-    return buildApprovalList({ lines, headerOrg, headerBuyer, requesterId: currentUser.id, config, manualSteps });
-  }, [config, manualSteps, lines, headerOrg, headerBuyer, currentUser]);
+    if (!config) return { steps: hadarSteps.map((s, i) => ({ ...s, stage: i + 1 })), errors: [] };
+    return buildApprovalList({ lines, headerOrg, buyerId, requesterId: currentUser.id, config, manualSteps: hadarSteps });
+  }, [config, hadarSteps, lines, headerOrg, buyerId, currentUser]);
+  const groupSteps = routingSteps.filter(s => s.kind === 'GROUP');
+  const buyerStep = routingSteps.find(s => s.source === 'BUYER') || null;
 
-  // שמירת הסבב שנערך לסל - אחרי שהגדרות הסבב נטענו (כדי שממונה הכספים מהפרויקט כבר במקומו)
+  // שמירת הסבב שנערך לסל
   useEffect(() => {
-    if (config && isCustomized) saveCartRouting(currentUser.id, { steps: manualSteps, dismissedUserIds });
-  }, [config, isCustomized, manualSteps, dismissedUserIds, currentUser.id]);
+    if (isCustomized) saveCartRouting(currentUser.id, { steps: hadarSteps, removed });
+  }, [isCustomized, hadarSteps, removed, currentUser.id]);
 
-  // חזרה לברירת המחדל: הרשימה המועדפת / הממונה הישיר, וממונה הכספים מהפרויקט
+  const markCustomized = () => setIsCustomized(true);
+
+  // חזרה לברירת המחדל: הרשימה המועדפת / הממונה הישיר
   const handleResetRouting = () => {
     clearCartRouting(currentUser.id);
     setIsCustomized(false);
-    setDismissedUserIds([]);
-    const { steps: base, skipped } = defaultManualSteps(currentUser);
-    const departedPlanners = config ? departedKeyMembers({ lines, headerOrg, requesterId: currentUser.id, config })
-      .map(d => ({ userId: d.userId, name: d.name, why: `${d.roleLabel} ב${d.projects.length > 1 ? 'פרויקטים' : 'פרויקט'} ${d.projects.join(', ')}`, leftText: d.leftText })) : [];
-    setSkippedApprovers([...skipped, ...departedPlanners]);
-    setManualSteps(config
-      ? mergeKeyMembers(base, suggestKeyMemberSteps({ lines, headerOrg, requesterId: currentUser.id, config }), requiredStepGroups(config), config)
-      : base);
+    setRemoved([]);
+    setHadarSteps(defaultSteps(currentUser).steps);
   };
 
-  const stageSizes = useMemo(() => routingSteps.reduce((m, s) => ({ ...m, [s.stage]: (m[s.stage] || 0) + 1 }), {}), [routingSteps]);
   const fundsFailures = funds && !funds.ok ? funds.accounts.filter(a => !a.ok).map(fundsFailureMessage) : [];
   const isLoading = !config || !funds;
-  // ולידציות "סבב מאשרים": ממונה כספים חובה, וחייב להיות חבר בקבוצת ממוני הכספים
   const routing = useMemo(() => (config ? routingContext({ steps: routingSteps, lines }) : null), [config, routingSteps, lines]);
   const routingMessages = useMemo(() => (routing ? runScreen('APPROVAL_ROUTING', routing, validationRules) : []), [routing, validationRules]);
-  const notInGroupIds = routing?.notInGroupStepIds || [];
-  const requiredGroups = config ? requiredStepGroups(config) : [];
   const canSubmit = !isLoading && !isSubmitting && routingSteps.length > 0 && routingErrors.length === 0 && !hasBlocking(routingMessages) && funds.ok;
+
+  const inList = (userId) => hadarSteps.some(s => String(s.userId) === String(userId));
+  const addableUsers = data.users.filter(u => u.id !== currentUser.id && isUserActive(u) && !inList(u.id));
 
   const handleAddApprover = () => {
     if (!selectedUserToAdd) return;
-    const userObj = data.users.find(u => String(u.id) === String(selectedUserToAdd));
-    if (userObj) {
-      const step = userStep(userObj, 'ADHOC', 'מאשר נוסף');
-      // חבר בקבוצה שחובה לכלול (ממוני כספים) - נחשב כממונה הכספים של הסבב
-      const group = config ? requiredStepGroups(config).find(code => isGroupMember(userObj.id, code, config)) : null;
-      const groupRule = group ? config.approvalRules.find(r => r.action?.groupCode === group && r.action?.stepTitle) : null;
-      setManualSteps(prev => [...prev, group ? { ...step, requiredGroupCode: group, title: groupRule?.action.stepTitle || step.title } : step]);
-      setSelectedUserToAdd('');
-      setIsCustomized(true);
-    }
+    const u = data.users.find(x => String(x.id) === String(selectedUserToAdd));
+    if (!u) return;
+    // מועדף / ממונה שהוסר ונוסף שוב - חוזר עם המקור שלו ("הוסר = FALSE")
+    const wasRemoved = removed.find(r => String(r.userId) === String(u.id));
+    const step = wasRemoved ? userStep(u, wasRemoved.source, wasRemoved.title || DEFAULT_TITLE[wasRemoved.source]) : userStep(u, 'ADHOC', DEFAULT_TITLE.ADHOC);
+    if (wasRemoved) setRemoved(prev => prev.filter(r => String(r.userId) !== String(u.id)));
+    setHadarSteps(prev => [...prev, step]);
+    setSelectedUserToAdd('');
+    markCustomized();
   };
 
   const handleRemoveApprover = (stepId) => {
-    const removed = manualSteps.find(step => step.id === stepId);
-    // ממונה כספים מהפרויקט שהוסר - נזכר, כדי שלא יחזור בפתיחה הבאה
-    if (removed?.source === 'KEY_MEMBER') setDismissedUserIds(prev => [...prev, String(removed.userId)]);
-    setManualSteps(prev => prev.filter(step => step.id !== stepId));
-    setIsCustomized(true);
+    const step = hadarSteps.find(s => s.id === stepId);
+    if (!step) return;
+    if (isDefaultSource(step.source)) {
+      setRemoved(prev => [...prev.filter(r => String(r.userId) !== String(step.userId)), { userId: step.userId, source: step.source, title: step.title }]);
+    }
+    setHadarSteps(prev => prev.filter(s => s.id !== stepId));
+    markCustomized();
   };
 
-  // גרירה - רק בין המאשרים שהמשתמש בחר (המאשרים לפי חוק והקניינים נעולים)
+  // גרירה - רק בין המאשרים מהד"ר (הקבוצות והקניין נעולים)
   const handleDragStart = (e, index) => {
     setDraggedIndex(index);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', index);
-    setTimeout(() => {
-      if (e.target) e.target.classList.add('opacity-30');
-    }, 0);
+    setTimeout(() => { if (e.target) e.target.classList.add('opacity-30'); }, 0);
   };
-
   const handleDragEnter = (e, index) => {
     e.preventDefault();
     if (draggedIndex === null || draggedIndex === index) return;
-    setManualSteps(prevSteps => {
-      const newSteps = [...prevSteps];
-      newSteps.splice(draggedIndex, 1);
-      newSteps.splice(index, 0, prevSteps[draggedIndex]);
-      return newSteps;
+    setHadarSteps(prev => {
+      const next = [...prev];
+      next.splice(draggedIndex, 1);
+      next.splice(index, 0, prev[draggedIndex]);
+      return next;
     });
     setDraggedIndex(index);
-    setIsCustomized(true);
+    markCustomized();
   };
-
-  const handleDragOver = (e) => {
-    e.preventDefault();
-  };
-
   const handleDragEnd = (e) => {
     e.target.classList.remove('opacity-30');
     setDraggedIndex(null);
@@ -246,7 +264,8 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
     if (!canSubmit || !onSubmitApproval) return;
     setIsSubmitting(true);
     setSubmitError(null);
-    const result = await onSubmitApproval(routingSteps);
+    // טבלת המאשרים להודעת הדרישה: המאשרים מהד"ר לפי הסדר, ומי שהוסר עם "הוסר = TRUE"
+    const result = await onSubmitApproval(routingSteps, approversForStaging(hadarSteps, removed));
     if (result && result.ok === false) {
       setSubmitError(result);
       setIsSubmitting(false);
@@ -262,29 +281,29 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
     @keyframes slideInLeft { from { transform: translateX(-100%); } to { transform: translateX(0); } }
     @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
   `;
+  const stageOf = (step) => routingSteps.find(s => s.id === step.id)?.stage;
 
   return (
     <div className="fixed inset-0 z-[150] flex" dir="rtl">
       <style>{drawerAnimation}</style>
+      <div onClick={onClose} className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs transition-opacity cursor-pointer" style={{ animation: 'fadeIn 0.3s ease-out' }} />
 
       <div
-        onClick={onClose}
-        className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs transition-opacity cursor-pointer"
-        style={{ animation: 'fadeIn 0.3s ease-out' }}
-      />
-
-      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="routing-title"
+        data-testid="routing-drawer"
         className="relative flex flex-col w-full max-w-md bg-white dark:bg-gray-800 shadow-2xl h-full border-e border-gray-200 dark:border-gray-700"
         style={{ animation: 'slideInLeft 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards' }}
       >
         <div className="p-6 border-b border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/20 shrink-0">
           <div className="flex items-center justify-between">
-            <h3 className="text-xl font-black text-gray-900 dark:text-white">סבב מאשרים</h3>
+            <h3 id="routing-title" className="text-xl font-black text-gray-900 dark:text-white">סבב מאשרים</h3>
             <button onClick={onClose} aria-label="סגור" className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 transition-all cursor-pointer">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
           </div>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">גרור כדי לשנות את סדר המאשרים שבחרת ושל ממונה הכספים. שאר המאשרים לפי חוקי המערכת והקניינים נקבעים אוטומטית.</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">את המאשרים בחלק העליון אפשר לשנות. קבוצות האישור והקניין נקבעים לפי נוהלי הארגון, ומוצגים כאן לידיעה.</p>
           {isCustomized && (
             <div data-testid="routing-saved" className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800/50 text-xs">
               <span className="flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300 min-w-0">
@@ -296,7 +315,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 scrollbar-thin space-y-6">
+        <div className="flex-1 overflow-y-auto p-6 scrollbar-thin space-y-5">
 
           {/* --- בדיקת תקציב --- */}
           {loadError ? (
@@ -318,9 +337,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
             <ErrorBox title="אין מספיק תקציב - לא ניתן לשלוח לאישור" messages={fundsFailures} />
           )}
 
-          {/* אזהרות והודעות מידע מהוולידציות (הודעות חוסמות לא מגיעות לכאן - הן עוצרות לפני פתיחת המגירה) */}
           <ValidationSummary messages={validationMessages} titles={{ WARNING: 'אזהרות (אפשר לשלוח, והן יירשמו ביומן הפעולות)' }} />
-
           <ValidationSummary messages={routingMessages} titles={{ ERROR: 'לא ניתן לשלוח לאישור' }} />
 
           {skippedApprovers.length > 0 && (
@@ -331,128 +348,150 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
           )}
           {routingErrors.length > 0 && <ErrorBox title="לא ניתן להשלים את סבב המאשרים" messages={routingErrors.map(e => e.message)} />}
 
-          {routingSteps.length === 0 ? (
-            <div className="text-center text-gray-400 dark:text-gray-500 py-8">
-              {isLoading ? 'טוען את סבב המאשרים...' : 'אין מאשרים בסבב הנוכחי.'}
+          {/* --- 1. המאשרים מהד"ר --- */}
+          <section aria-labelledby="hadar-approvers-title" data-testid="hadar-approvers">
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <h4 id="hadar-approvers-title" className="text-sm font-black text-gray-800 dark:text-gray-100">מאשרים מהד"ר</h4>
+              {defaults.source === 'PREFERRED' ? (
+                <span data-testid="approvers-source" className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">מהרשימה המועדפת שלך</span>
+              ) : (
+                <>
+                  <span data-testid="approvers-source" className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">הממונה הישיר · אין לך רשימה מועדפת</span>
+                  {onOpenPreferredApprovers && (
+                    <button type="button" onClick={() => { onClose(); onOpenPreferredApprovers(); }} className="text-[11.5px] font-bold text-blue-600 dark:text-blue-400 underline hover:no-underline cursor-pointer">להגדרת רשימה מועדפת</button>
+                  )}
+                </>
+              )}
             </div>
-          ) : (
-            <div className="relative border-r-2 border-indigo-100 dark:border-indigo-900/30 mr-2 pr-8 space-y-6">
-              {routingSteps.map((step) => {
-                const manualIndex = manualSteps.findIndex(m => m.id === step.id);
-                const isManual = manualIndex !== -1;
-                const tone = toneOf(step);
-                const isParallel = stageSizes[step.stage] > 1;
-                const initial = step.name ? step.name.charAt(0) : '?';
-                const notInGroup = notInGroupIds.includes(step.id);
-                const hasError = routingErrors.some(e => e.stepId === step.id);
 
-                return (
-                  <div
+            {hadarSteps.length === 0 ? (
+              <p className="text-xs text-gray-500 dark:text-gray-400 py-2" data-testid="hadar-empty">אין מאשרים מהד"ר. אפשר להוסיף מאשר למטה.</p>
+            ) : (
+              <ol className="space-y-2.5">
+                {hadarSteps.map((step, index) => (
+                  <li
                     key={step.id}
                     data-testid="routing-step"
                     data-source={step.source}
-                    className="relative group animate-fade-in"
-                    draggable={isManual}
-                    onDragStart={isManual ? (e) => handleDragStart(e, manualIndex) : undefined}
-                    onDragEnter={isManual ? (e) => handleDragEnter(e, manualIndex) : undefined}
-                    onDragEnd={isManual ? handleDragEnd : undefined}
-                    onDragOver={isManual ? handleDragOver : undefined}
+                    className="flex items-center gap-2.5 group"
+                    draggable
+                    onDragStart={(e) => handleDragStart(e, index)}
+                    onDragEnter={(e) => handleDragEnter(e, index)}
+                    onDragEnd={handleDragEnd}
+                    onDragOver={(e) => e.preventDefault()}
                   >
-                    {/* ציר זמן - שלבים במקביל מקבלים אותו מספר */}
-                    <div className={`absolute right-0 -mr-[41px] top-3 flex items-center justify-center w-6 h-6 border-2 rounded-full z-10 shadow-sm transition-colors bg-white dark:bg-gray-800 ${tone.ring}`}>
-                       <span className={`text-[10px] font-black ${tone.num}`}>{step.stage}</span>
-                    </div>
-
-                    <div className={`relative bg-white dark:bg-gray-800/40 border ${isManual && draggedIndex === manualIndex ? tone.drag : hasError ? 'border-rose-300 dark:border-rose-700' : 'border-gray-100 dark:border-gray-700'} p-4 rounded-2xl shadow-sm hover:shadow-md transition-all ${isManual ? 'cursor-grab active:cursor-grabbing' : ''} flex justify-between items-center gap-3`}>
-
-                      <div className="flex items-center gap-4 pointer-events-none min-w-0">
-                        <div className={`w-10 h-10 rounded-full bg-gradient-to-br flex items-center justify-center font-black text-sm border shrink-0 ${tone.avatar}`}>
-                          {initial}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={`text-[10px] font-black uppercase tracking-widest ${tone.label}`}>{step.title}</span>
-                            {step.requiredGroupCode && step.source !== 'KEY_MEMBER' && !notInGroup && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300">ממוני כספים</span>}
-                            {isParallel && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300">במקביל</span>}
-                          </div>
-                          <div className="font-bold text-gray-900 dark:text-white text-base leading-tight">
-                            {step.name}
-                          </div>
-                          <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                            {step.kind === 'GROUP' ? (step.role ? `חברי הקבוצה: ${step.role}` : 'אין חברים פעילים בקבוצה') : step.role}
-                          </div>
-                          {step.departedMembers?.length > 0 && (
-                            <div data-testid="departed-members" className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mt-0.5">
-                              לא נמשכו (עזבו את הארגון): {step.departedMembers.join(', ')}
-                            </div>
-                          )}
-                          {notInGroup && (
-                            <div className="text-[11px] font-bold text-amber-600 dark:text-amber-400 mt-1">לא חבר/ה בקבוצת ממוני הכספים · נשאר/ת בסבב כמאשר/ת</div>
-                          )}
-                          {step.reasons?.length > 0 && (
-                            <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 mt-1 space-y-0.5">
-                              {step.reasons.map(r => <div key={r.ruleId}>{reasonText(r)}</div>)}
-                            </div>
-                          )}
-                        </div>
+                    <StageDot n={stageOf(step) ?? index + 1} tone="border-indigo-400 text-indigo-600 dark:text-indigo-300" />
+                    <div className={`flex-1 min-w-0 flex items-center gap-3 p-3 rounded-2xl border bg-white dark:bg-gray-800/40 shadow-sm cursor-grab active:cursor-grabbing transition-all ${draggedIndex === index ? 'border-indigo-400 border-dashed bg-indigo-50/50 dark:bg-indigo-900/30' : 'border-gray-200 dark:border-gray-700 hover:shadow-md'}`}>
+                      <span className="w-10 h-10 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 font-black flex items-center justify-center shrink-0 pointer-events-none">{step.name?.charAt(0) || '?'}</span>
+                      <div className="min-w-0 flex-1 pointer-events-none">
+                        <div className="text-[10.5px] font-black text-indigo-600 dark:text-indigo-400">{SOURCE_LABEL[step.source] || SOURCE_LABEL.ADHOC}</div>
+                        <div className="font-black text-gray-900 dark:text-white leading-tight truncate">{step.name}</div>
+                        <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{step.role}</div>
                       </div>
-
-                      <div className="flex items-center gap-3 shrink-0">
-                        {isManual ? (
-                          <>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleRemoveApprover(step.id); }}
-                              className="p-2 text-gray-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors cursor-pointer"
-                              title="הסר מאשר"
-                            >
-                              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-                            </button>
-                            <div className="text-gray-300 dark:text-gray-600 opacity-50 group-hover:opacity-100 transition-opacity">
-                              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-6 h-6">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 9h16.5m-16.5 6h16.5" />
-                              </svg>
-                            </div>
-                          </>
-                        ) : step.source === 'RULE' && (
-                          <span className="text-gray-300 dark:text-gray-600" title="נקבע לפי חוקי המערכת">
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
-                          </span>
-                        )}
-                      </div>
-
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleRemoveApprover(step.id); }}
+                        className="p-2 text-gray-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors cursor-pointer"
+                        title="הסר מהסבב"
+                        aria-label={`הסר את ${step.name} מהסבב`}
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                      </button>
+                      <span className="text-gray-300 dark:text-gray-600 opacity-60 group-hover:opacity-100" aria-hidden="true">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 9h16.5m-16.5 6h16.5" /></svg>
+                      </span>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="mt-4 p-4 border border-dashed border-gray-300 dark:border-gray-600 rounded-2xl bg-gray-50/50 dark:bg-gray-800/30">
-            <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-2 flex items-center gap-1.5">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-emerald-500"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7.5v3m0 0v3m0-3h3m-3 0h-3m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z" /></svg>
-              הוספת מאשר נוסף לסבב
-            </label>
-            <div className="flex gap-2">
-              <select
-                value={selectedUserToAdd}
-                onChange={(e) => setSelectedUserToAdd(e.target.value)}
-                className="flex-1 min-w-0 p-2 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 rounded-xl text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
-              >
-                <option value="">בחר משתמש...</option>
-                {data.users.filter(u => u.id !== currentUser.id && isUserActive(u)).map(u => (
-                  <option key={u.id} value={u.id}>{u.firstName} {u.lastName || ''} {u.job ? `- ${u.job}` : ''}{config && requiredGroups.some(code => isGroupMember(u.id, code, config)) ? ' · ממוני כספים' : ''}</option>
+                  </li>
                 ))}
-              </select>
-              <button
-                onClick={handleAddApprover}
-                disabled={!selectedUserToAdd}
-                className="px-4 py-2 bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 rounded-xl font-bold text-sm hover:bg-emerald-200 dark:hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shadow-sm"
-              >
-                הוסף
-              </button>
-            </div>
-          </div>
+              </ol>
+            )}
 
+            <div className="mt-3 p-3.5 border border-dashed border-gray-300 dark:border-gray-600 rounded-2xl bg-gray-50/50 dark:bg-gray-800/30">
+              <label htmlFor="add-approver" className="text-xs font-black text-gray-700 dark:text-gray-300 mb-2 flex items-center gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-emerald-500" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7.5v3m0 0v3m0-3h3m-3 0h-3m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z" /></svg>
+                הוספת מאשר לסבב
+              </label>
+              <div className="flex gap-2">
+                <select
+                  id="add-approver"
+                  value={selectedUserToAdd}
+                  onChange={(e) => setSelectedUserToAdd(e.target.value)}
+                  className="flex-1 min-w-0 p-2 border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 rounded-xl text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                >
+                  <option value="">בחר משתמש...</option>
+                  {addableUsers.map(u => (
+                    <option key={u.id} value={u.id}>{userDisplayName(u)}{u.job ? ` - ${u.job}` : ''}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddApprover}
+                  disabled={!selectedUserToAdd}
+                  className="px-4 py-2 bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 rounded-xl font-bold text-sm hover:bg-emerald-200 dark:hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  הוסף
+                </button>
+              </div>
+              <p className="text-[11.5px] text-gray-500 dark:text-gray-400 mt-1.5">המאשר יתווסף אחרי המאשרים שלמעלה, לפני קבוצות האישור.</p>
+            </div>
+          </section>
+
+          {/* --- 2. קבוצות האישור והקניין (לקריאה בלבד) --- */}
+          <section aria-labelledby="groups-title" data-testid="approval-groups">
+            <div className="flex items-center gap-2 mb-3">
+              <span className="flex-1 h-px bg-gray-200 dark:bg-gray-700"></span>
+              <h4 id="groups-title" className="text-[13px] font-black text-gray-700 dark:text-gray-200">הסבב דורש אישור של הקבוצות הבאות:</h4>
+              <span className="flex-1 h-px bg-gray-200 dark:bg-gray-700"></span>
+            </div>
+            {isLoading && !loadError ? (
+              <p className="text-xs text-gray-400 py-2">טוען את קבוצות האישור...</p>
+            ) : (
+              <ol className="space-y-2.5">
+                {groupSteps.map(step => (
+                  <li key={step.id} className="flex items-start gap-2.5" data-testid="group-step" data-group={step.groupCode}>
+                    <span className="mt-3"><StageDot n={step.stage} tone="border-teal-400 text-teal-600 dark:text-teal-300" /></span>
+                    <div className="flex-1 min-w-0 flex items-start gap-3 p-3 rounded-2xl border border-dashed border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/30">
+                      <span className="w-10 h-10 rounded-full bg-teal-50 dark:bg-teal-900/30 text-teal-600 dark:text-teal-300 flex items-center justify-center shrink-0"><LockIcon /></span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-black text-teal-700 dark:text-teal-300">{step.name}</div>
+                        {step.reasons?.length > 0 && (
+                          <div className="text-[11.5px] font-semibold text-teal-700/90 dark:text-teal-300/90">
+                            {step.reasons.map(r => <div key={r.ruleId}>{reasonText(r)}</div>)}
+                          </div>
+                        )}
+                        <GroupMembers memberIds={step.members} serial={step.votingMethod === 'SERIAL'} />
+                        {step.departedMembers?.length > 0 && (
+                          <div data-testid="departed-members" className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mt-1">
+                            לא נמשכו (עזבו את הארגון): {step.departedMembers.join(', ')}
+                          </div>
+                        )}
+                        <div className="text-[11.5px] text-gray-500 dark:text-gray-400 mt-1.5" data-testid="group-voting">
+                          {step.votingMethod === 'SERIAL' ? 'כל חברי הקבוצה מאשרים, אחד אחרי השני לפי הסדר' : 'אחד מחברי הקבוצה מאשר בשם כולם'}
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+                {buyerStep && (
+                  <li className="flex items-center gap-2.5" data-testid="buyer-step">
+                    <StageDot n={buyerStep.stage} tone="border-purple-400 text-purple-600 dark:text-purple-300" />
+                    <div className="flex-1 min-w-0 flex items-center gap-3 p-3 rounded-2xl border border-dashed border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/30">
+                      <span className="w-10 h-10 rounded-full bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 font-black flex items-center justify-center shrink-0">{buyerStep.name?.charAt(0) || '?'}</span>
+                      <div className="min-w-0">
+                        <div className="text-[10.5px] font-black text-purple-600 dark:text-purple-400">קניין</div>
+                        <div className="font-black text-gray-900 dark:text-white leading-tight">{buyerStep.name}</div>
+                        <div className="text-xs text-gray-500 dark:text-gray-400">{buyerStep.role}</div>
+                      </div>
+                    </div>
+                  </li>
+                )}
+                {groupSteps.length === 0 && !buyerStep && (
+                  <li className="text-xs text-gray-500 dark:text-gray-400 py-1">אין קבוצות אישור לדרישה הזו.</li>
+                )}
+              </ol>
+            )}
+            <p className="mt-3 text-[11.5px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-900/30 rounded-xl px-3 py-2">הרשימה הסופית תוצג בפרטי הדרישה אחרי שהדרישה תיקלט.</p>
+          </section>
         </div>
 
         <div className="p-6 border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/20 shrink-0 space-y-3">

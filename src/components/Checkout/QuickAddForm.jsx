@@ -8,6 +8,7 @@ import { useValidationRules } from '../../hooks/validationRulesContext';
 import { FieldLabelRow, FieldMessageBelow} from '../Validation/FieldMessage';
 import { fieldToneClass, focusFirstBlocking } from '../Validation/fieldTone';
 import { effectiveServiceApprover } from '../../utils/lineDefaults';
+import { budgetForNewLine } from '../../utils/inheritedBudget';
 
 export default function QuickAddForm({
   onAddNewLine,
@@ -31,8 +32,20 @@ export default function QuickAddForm({
   globalProject,   // <--- קבלת הפרויקט הגלובלי
   globalTask,      // <--- קבלת המשימה הגלובלית
   globalExpType,   // <--- קבלת סוג ההוצאה הגלובלי
-  globalExpOrg     // <--- קבלת היחידה המממנת הגלובלית
+  globalExpOrg,    // <--- קבלת היחידה המממנת הגלובלית
+  budgetSource = null  // שורה בסל עם חלוקה אחת - הסעיף שלה הוא ברירת המחדל לשורה החדשה (inheritedBudget)
 }) {
+  // ברירת המחדל בלי שורת מקור: ערכי הכותרת, ואם אין - של המשתמש
+  const headerFallback = {
+    projectId: headerProjectId || globalProject || '',
+    taskId: headerTaskId || globalTask || '',
+    expenditureTypeId: headerExpTypeId || globalExpType || '',
+    expenditureOrgId: headerExpOrgId || globalExpOrg || ''
+  };
+  // מפתח פשוט לשורת המקור, כדי לעדכן את הטופס רק כשהסעיף שלה באמת משתנה
+  const sourceKey = budgetSource
+    ? JSON.stringify([budgetSource.line.id, budgetSource.line.destinationType, budgetSource.dist.projectId, budgetSource.dist.taskId, budgetSource.dist.expenditureTypeId, budgetSource.dist.expenditureOrgId, budgetSource.dist.lovText || {}])
+    : '';
   const getDefaultNeedByDate = () => {
     const d = new Date();
     d.setMonth(d.getMonth() + 1);
@@ -87,15 +100,12 @@ export default function QuickAddForm({
   const formRef = useRef(null);
   const rules = useValidationRules();
 
-  // --- אתחול חלוקה תקציבית עם ערכי הכותרת או הערכים הגלובליים ---
-  const [quickDists, setQuickDists] = useState([{
+  // --- אתחול חלוקה תקציבית: מהשורה הקיימת בסל עם חלוקה אחת, אחרת ערכי הכותרת / המשתמש ---
+  const [quickDists, setQuickDists] = useState(() => [{
     id: Date.now(),
     percentage: 100,
     quantity: 1,
-    projectId: headerProjectId || globalProject || '',
-    taskId: headerTaskId || globalTask || '',
-    expenditureTypeId: initialDest === 'Inventory' ? '' : (headerExpTypeId || globalExpType || ''),
-    expenditureOrgId: initialDest === 'Inventory' ? '' : (headerExpOrgId || globalExpOrg || '')
+    ...budgetForNewLine(budgetSource, initialDest, headerFallback)
   }]);
 
   const [filteredItems, setFilteredItems] = useState([]);
@@ -133,18 +143,16 @@ export default function QuickAddForm({
     setQuickSubInv('');
   }, [quickOrg]);
 
-  // סנכרון מול שינויי תקציב בכותרת הקופה (אם לא מעורב)
+  // סנכרון מול שינויי תקציב: שורת המקור בסל (אם יש), אחרת הכותרת (אם לא מעורבת)
   useEffect(() => {
-    if (!isBudgetMixed && quickDists.length === 1) {
+    if (quickDists.length === 1 && (budgetSource || !isBudgetMixed)) {
       setQuickDists(prev => [{
         ...prev[0],
-        projectId: headerProjectId || globalProject || '',
-        taskId: headerTaskId || globalTask || '',
-        expenditureTypeId: quickDest === 'Inventory' ? '' : (headerExpTypeId || globalExpType || ''),
-        expenditureOrgId: quickDest === 'Inventory' ? '' : (headerExpOrgId || globalExpOrg || '')
+        lovText: undefined,
+        ...budgetForNewLine(budgetSource, quickDest, headerFallback)
       }]);
     }
-  }, [headerProjectId, headerTaskId, headerExpTypeId, headerExpOrgId, isBudgetMixed, globalProject, globalTask, globalExpType, globalExpOrg, quickDest]);
+  }, [sourceKey, headerProjectId, headerTaskId, headerExpTypeId, headerExpOrgId, isBudgetMixed, globalProject, globalTask, globalExpType, globalExpOrg, quickDest]); // eslint-disable-line react-hooks/exhaustive-deps -- budgetSource נבדק דרך sourceKey
 
   // לוגיקה חכמה לניהול שערי חליפין
   useEffect(() => {

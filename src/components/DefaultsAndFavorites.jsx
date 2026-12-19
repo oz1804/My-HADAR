@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 
-export default function DefaultsAndFavorites({ currentUser, isAdmin = false, onNavigate, onOpenDefaultsModal }) {
+export default function DefaultsAndFavorites({ currentUser, isAdmin = false, onNavigate, onOpenDefaultsModal, onLogout }) {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -18,6 +18,8 @@ export default function DefaultsAndFavorites({ currentUser, isAdmin = false, onN
     setIsOpen(false);
     if (action === 'modal') {
       onOpenDefaultsModal();
+    } else if (action === 'logout') {
+      onLogout?.();
     } else {
       onNavigate(action);
     }
@@ -87,6 +89,22 @@ export default function DefaultsAndFavorites({ currentUser, isAdmin = false, onN
                   className="w-full flex items-center gap-2 text-start px-3 py-2.5 md:px-4 md:py-3 text-sm font-bold text-gray-700 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 md:hover:bg-blue-50 md:dark:hover:bg-blue-900/30 transition-colors"
                 >
                   ניהול מערכת
+                </button>
+              </li>
+            )}
+            {/* התנתקות - האפשרות האחרונה בתפריט (עברה לכאן מהסרגל העליון) */}
+            {onLogout && (
+              <li className="md:border-t border-gray-100 dark:border-gray-700">
+                <button
+                  type="button"
+                  onClick={() => handleAction('logout')}
+                  title="התנתק מהמערכת"
+                  className="w-full flex items-center gap-2 text-start px-3 py-2.5 md:px-4 md:py-3 text-sm font-bold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 md:hover:bg-red-50 md:dark:hover:bg-red-900/20 transition-colors cursor-pointer"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-4 h-4 shrink-0" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5.636 5.636a9 9 0 1 0 12.728 0M12 3v9" />
+                  </svg>
+                  התנתק
                 </button>
               </li>
             )}
