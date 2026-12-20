@@ -7,10 +7,11 @@ import { hadarLabel, erpNumberOf } from './requisitionNumbers';
 // - שגיאה: הדרישה לא נוצרה ב-EBS (המשתמש אמור לתקן ולשלוח שוב)
 // - הסבב לא הופעל: נוצרה ב-EBS, הקונקרנט עוד מנסה להפעיל את הסבב
 // - לטיפול התמיכה: הסבב לא הופעל אחרי MAX_APPROVAL_ATTEMPTS ניסיונות
-// - תקועות: "נקלט" או "בעיבוד" יותר מ-STUCK_MINUTES דקות - סימן שהקונקרנט לא רץ או נפל באמצע
+// - תקועות: יותר מ-20 דקות ב"נקלט" או יותר מ-10 דקות ב"בעיבוד" (אפיון, סעיף 5.10) - סימן שהקונקרנט לא רץ או נפל באמצע
 // בדמו נבנה מהדרישות שבדפדפן. מול ה-API: השרת מחזיר את אותו מבנה מטבלאות ה-staging
 // ==========================================
-export const STUCK_MINUTES = 30;
+// הסף לכל סטטוס בתור, בדקות
+export const STUCK_MINUTES = { [LIFECYCLE.RECEIVED]: 20, [LIFECYCLE.PROCESSING]: 10 };
 
 const minutesSince = (iso, now) => {
   const t = Date.parse(iso || '');
@@ -54,7 +55,8 @@ export const buildStagingMonitor = (requisitions = [], now = Date.now(), stuckMi
   const approvalPending = rows.filter(x => x.req.status === LIFECYCLE.APPROVAL_NOT_STARTED && !needsSupport(x.req)).map(x => x.row).sort(byNewest);
   const errors = rows.filter(x => x.req.status === LIFECYCLE.ERROR).map(x => x.row).sort(byNewest);
   const inQueue = rows.filter(x => x.req.status === LIFECYCLE.RECEIVED || x.req.status === LIFECYCLE.PROCESSING).map(x => x.row);
-  const stuck = inQueue.filter(r => r.minutes != null && r.minutes >= stuckMinutes).sort(byNewest);
+  const limitOf = (status) => (typeof stuckMinutes === 'number' ? stuckMinutes : stuckMinutes[status]);
+  const stuck = inQueue.filter(r => r.minutes != null && r.minutes >= limitOf(r.status)).sort(byNewest);
   return {
     stuckMinutes,
     counts: { support: support.length, approvalPending: approvalPending.length, errors: errors.length, stuck: stuck.length, inQueue: inQueue.length },

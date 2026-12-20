@@ -1,3 +1,4 @@
+import SubmitResultScreen from './components/Requisitions/SubmitResultScreen';
 import React, { useState, useEffect } from 'react';
 import './index.css';
 import data from './data/data.json';
@@ -28,7 +29,7 @@ import RequisitionTrackingReport from './components/Tools/RequisitionTrackingRep
 import { viewAllowed } from './utils/toolAccess';
 import { getUserRoles, hasRole, ADMIN_ROLE } from './services/umxService';
 import { API_ERROR_EVENT } from './services/apiClient';
-import { hadarLabel, requisitionRef } from './utils/requisitionNumbers';
+import { requisitionRef } from './utils/requisitionNumbers';
 
 function App() {
   // סטייטים של תצוגה בלבד
@@ -163,35 +164,13 @@ function App() {
         )}
 
         {currentView === 'success' && viewPayload && (
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-10 mt-12 text-center animate-fade-in max-w-2xl mx-auto border border-gray-100 dark:border-gray-700">
-            <div className="w-20 h-20 bg-green-100 dark:bg-green-900/30 text-green-500 rounded-full flex items-center justify-center mx-auto mb-6">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor" className="w-10 h-10">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-              </svg>
-            </div>
-            <h2 className="text-3xl font-black text-gray-900 dark:text-white mb-2">הדרישה נשלחה בהצלחה!</h2>
-            {/* הדרישה נקלטה בטבלת ה-staging: הקונקרנט יוצר אותה ב-EBS ומפעיל את הסבב */}
-            <p className="text-lg text-gray-500 dark:text-gray-400 mb-2" data-testid="success-received">
-              דרישה <span className="font-mono font-bold text-gray-800 dark:text-gray-200" dir="ltr">{hadarLabel(viewPayload)}</span> נקלטה ותיווצר ב-ERP בדקות הקרובות.
-            </p>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-8">
-              כשהיא תיווצר, מספר הדרישה ב-ERP יופיע ב"הדרישות שלי" והיא תעבור לסבב אישורים. עד אז אפשר עדיין למשוך אותה לעריכה.
-            </p>
-            <div className="flex flex-wrap justify-center gap-3">
-              <button
-                onClick={() => handleNavigate('home')}
-                className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-colors shadow-md hover:shadow-lg cursor-pointer"
-              >
-                חזרה ללוח הבקרה
-              </button>
-              <button
-                onClick={() => handleNavigate('requisitions', viewPayload.id)}
-                className="px-6 py-3 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100 rounded-xl font-bold transition-colors cursor-pointer"
-              >
-                למעקב אחרי הדרישה
-              </button>
-            </div>
-          </div>
+          <SubmitResultScreen
+            key={`${viewPayload.id}-${viewPayload.staging?.submittedAt || ''}`}
+            requisition={appData.myRequisitions.find(r => r.id === viewPayload.id) || viewPayload}
+            onHome={() => handleNavigate('home')}
+            onTrack={() => handleNavigate('requisitions', viewPayload.id)}
+            onFix={() => appData.startEditRequisition(viewPayload.id)}
+          />
         )}
 
         {currentView === 'requisitions' && (
@@ -221,6 +200,7 @@ function App() {
             onSelect={(id) => handleNavigate('approvals', id)}
             onApprove={appData.approveRequisition}
             onReject={appData.rejectRequisition}
+            onAddApprover={appData.addApproverAfterMe}
             onBackToHome={() => handleNavigate('home')}
           />
         )}

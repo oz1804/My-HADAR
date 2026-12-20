@@ -376,6 +376,33 @@ export const getActionableSteps = (req, userId) => {
 // איך להציג את התפקיד של המאשר בצעד: לקבוצה - שם הקבוצה; למאשר יחיד - סוג האישור ("אישור ממונה ישיר")
 export const stepRoleLabel = (step) => (step.kind === 'GROUP' ? step.name : step.title);
 
+// ==========================================
+// מאשר שהדרישה ממתינה לו מוסיף מאשר שייכנס לסבב מיד אחריו (אפיון, סעיף 7.5).
+// המאשר החדש מקבל את השלב שאחרי השלב הנוכחי, וכל השלבים שאחריו זזים באחד.
+// מחזיר את הצעדים החדשים, או null כשהמשתמש לא יכול לפעול על הדרישה כרגע
+// ==========================================
+export const insertApproverAfterCurrent = (req, actorId, user) => {
+  const actionable = getActionableSteps(req, actorId);
+  if (actionable.length === 0 || !user) return null;
+  const stage = actionable[0].stage;
+  const steps = normalizeSteps(req.routingSteps);
+  const alreadyNext = steps.some(s => s.stage === stage + 1 && s.kind === 'USER' && String(s.userId) === String(user.id) && (!s.status || s.status === 'pending'));
+  if (alreadyNext) return null;
+  const added = {
+    id: `approver-added-${user.id}-${Date.now()}`,
+    kind: 'USER',
+    source: 'APPROVER_ADDED',
+    userId: user.id,
+    title: 'נוסף על ידי מאשר',
+    name: userDisplayName(user),
+    role: user.job || 'צוות ארגוני',
+    addedBy: Number(actorId),
+    stage: stage + 1,
+    status: 'pending'
+  };
+  return [...steps.map(s => (s.stage > stage ? { ...s, stage: s.stage + 1 } : s)), added].sort((a, b) => a.stage - b.stage);
+};
+
 // אישור / דחייה של המשתמש על כל הצעדים שממתינים לו בשלב הנוכחי
 export const applyDecision = (req, userId, decision, note = '') => {
   const now = new Date().toISOString();

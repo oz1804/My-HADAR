@@ -14,6 +14,7 @@ export const ACTION_CODES = {
   WITHDRAW: { label: 'משיכה מסבב האישורים', tone: 'amber' },
   CANCEL: { label: 'ביטול דרישה', tone: 'gray' },
   CANCEL_LINE: { label: 'ביטול שורה', tone: 'gray' },
+  APPROVER_ADDED: { label: 'הוספת מאשר אחרי המאשר הנוכחי', tone: 'indigo' },
   // מחזור החיים בטבלת ה-staging ובקונקרנט (ראו requisitionLifecycle.js)
   QUEUED: { label: 'נקלט לתור היצירה ב-ERP', tone: 'blue' },
   QUEUE_WITHDRAW: { label: 'משיכה מהתור לפני העיבוד', tone: 'amber' },

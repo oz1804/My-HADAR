@@ -3,12 +3,12 @@ import CheckoutHeader from './CheckoutHeader';
 import CheckoutLines from './CheckoutLines';
 import useCheckout from './UseCheckout'; 
 import ApprovalRoutingDrawer from './ApprovalRoutingDrawer';
-import FundsCheckModal from './FundsCheckModal';
 import { getValidationRules } from '../../services/validationService';
 import { validateCheckout, visibleMessages, messageText } from '../../utils/validationEngine';
 import { useValidationRules } from '../../hooks/validationRulesContext';
 import { focusFirstBlocking } from '../Validation/fieldTone';
 import { isAmendment } from '../../hooks/useAppData';
+import { hadarLabel } from '../../utils/requisitionNumbers';
 import LockedLines from './LockedLines';
 import { checkoutDraftKey } from '../../utils/checkoutDraft';
 
@@ -38,7 +38,6 @@ export default function Checkout({
   
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [isApprovalDrawerOpen, setIsApprovalDrawerOpen] = useState(false); 
-  const [isFundsCheckOpen, setIsFundsCheckOpen] = useState(false);
   const [amendNeedsLine, setAmendNeedsLine] = useState(false);
   const [showValidation, setShowValidation] = useState(false);     // הודעות "בפעולה" מוצגות רק אחרי ניסיון העברה לסבב
   const [budgetFocusKey, setBudgetFocusKey] = useState(0);         // מסמן לרשימת השורות לקפוץ לשגיאה הראשונה
@@ -168,7 +167,12 @@ export default function Checkout({
   return (
     <div className="max-w-7xl mx-auto px-2 sm:px-4 lg:px-8 py-6 w-full relative" dir="rtl">
       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-black text-gray-900 dark:text-white tracking-tight">סל דרישה מורחב</h1>
+        {/* בעריכת דרישה קיימת הכותרת אומרת איזו דרישה בסל (אפיון, סעיף 5.3) */}
+        <h1 className="text-2xl font-black text-gray-900 dark:text-white tracking-tight" data-testid="checkout-title">
+          {editingRequisition
+            ? <>{isAmend ? 'הוספת שורות לדרישה' : 'עריכת דרישה'} <bdi dir="ltr" className="font-mono">{hadarLabel(editingRequisition)}</bdi></>
+            : 'סל דרישה מורחב'}
+        </h1>
         <button onClick={onBack} className="text-sm font-semibold text-gray-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer">
           &larr; חזרה לאתר
         </button>
@@ -201,7 +205,6 @@ export default function Checkout({
         headerLovText={headerLovText}
         onSaveRequestClick={() => setIsSaveModalOpen(true)}
         onApprovalRoutingClick={handleApprovalRoutingClick} 
-        onFundsCheckClick={() => setIsFundsCheckOpen(true)}
         nextRequisitionNumber={nextRequisitionNumber} 
         headerMessages={headerMessages}
         currentUserId={currentUser?.id}
@@ -282,17 +285,8 @@ export default function Checkout({
         lines={allLines}
         validationMessages={validation.all.filter(m => m.severity !== 'ERROR')}
         headerOrg={headerOrg}
-        editingRequisitionId={editingRequisitionId}
         onSubmitApproval={handleApprovalSubmit}
         onOpenPreferredApprovers={onOpenPreferredApprovers}
-      />}
-
-      {isFundsCheckOpen && <FundsCheckModal
-        isOpen={isFundsCheckOpen}
-        onClose={() => setIsFundsCheckOpen(false)}
-        lines={allLines}
-        editingRequisitionId={editingRequisitionId}
-        hasBudgetErrors={blockingMessages.some(m => m.scope === 'DIST')}
       />}
 
     </div>

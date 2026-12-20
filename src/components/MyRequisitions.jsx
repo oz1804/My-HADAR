@@ -3,7 +3,7 @@ import { canDoAction, canCancelRequisition, canCancelRequisitionLine, activeLine
 import { STATUS_META, STATUS_ORDER, TRANSIENT_STATUSES, ACTION_META, formatMoney, formatDate } from './Requisitions/requisitionUi';
 import RequisitionNumber from './Requisitions/RequisitionNumber';
 import { requisitionRef } from '../utils/requisitionNumbers';
-import { StatusBadge, Icon } from './Requisitions/RequisitionUiParts';
+import { StatusBadge, Icon, RequesterTag } from './Requisitions/RequisitionUiParts';
 import RequisitionDetails from './Requisitions/RequisitionDetails';
 import RequisitionActionModals from './Requisitions/RequisitionActionModals';
 import { getDocsForRequisition } from '../utils/purchaseOrders';
@@ -376,6 +376,7 @@ export default function MyRequisitions({
                                 {req.description || 'ללא תיאור'}
                               </span>
                               {isEditing && <InCartTag />}
+                              {req.viewerRole === 'REQUESTER' && <RequesterTag creatorId={req.creatorId} />}
                             </div>
                           </td>
                           <td className="px-4 py-3.5 text-gray-600 dark:text-gray-400 whitespace-nowrap">{formatDate(req.creationDate)}</td>
@@ -414,6 +415,7 @@ export default function MyRequisitions({
                           <div className={`text-sm mt-0.5 truncate ${req.description ? 'text-gray-700 dark:text-gray-300 font-semibold' : 'text-gray-400 italic'}`}>
                             {req.description || 'ללא תיאור'}
                           </div>
+                          {req.viewerRole === 'REQUESTER' && <div className="mt-1"><RequesterTag creatorId={req.creatorId} /></div>}
                         </div>
                         <StatusBadge status={req.status} />
                       </div>

@@ -19,7 +19,13 @@ const submittedAt = (req) => {
 // ==========================================
 // אישורים ממתינים: דרישות שממתינות למשתמש המחובר - כמאשר יחיד או כחבר בקבוצת מאשרים
 // ==========================================
-export default function PendingApprovals({ requisitions, currentUser, selectedId, onSelect, onApprove, onReject, onBackToHome }) {
+// דרישה שהואצלה למשתמש (Vacation Rule ב-EBS): הצעד שלו נושא את הנמען המקורי ב-delegatedFrom
+const delegatedFromOf = (req, userId) => getActionableSteps(req, userId).map(s => s.delegatedFrom).filter(v => v != null);
+const DelegatedTag = ({ ids }) => (ids.length > 0
+  ? <span data-testid="delegated-tag" className="inline-block text-[10.5px] font-bold px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 whitespace-nowrap ms-1">הואצל מ{ids.map(userName).join(', ')}</span>
+  : null);
+
+export default function PendingApprovals({ requisitions, currentUser, selectedId, onSelect, onApprove, onReject, onAddApprover, onBackToHome }) {
   const selectedReq = selectedId ? requisitions.find(r => r.id === selectedId) : null;
 
   if (selectedReq) {
@@ -34,7 +40,9 @@ export default function PendingApprovals({ requisitions, currentUser, selectedId
         approval={{
           steps,
           onApprove: (note) => done(onApprove(selectedReq.id, note)),
-          onReject: (note) => done(onReject(selectedReq.id, note))
+          onReject: (note) => done(onReject(selectedReq.id, note)),
+          onAddApprover: onAddApprover ? (userId) => onAddApprover(selectedReq.id, userId) : null,
+          currentUserId: currentUser.id
         }}
       />
     );
@@ -94,7 +102,7 @@ export default function PendingApprovals({ requisitions, currentUser, selectedId
                     <td className="px-4 py-3"><RequisitionNumber req={req} /></td>
                     <td className="px-4 py-3.5 max-w-xs"><span className={`truncate block ${req.description ? 'font-semibold text-gray-800 dark:text-gray-200' : 'text-gray-400 italic'}`}>{req.description || 'ללא תיאור'}</span></td>
                     <td className="px-4 py-3.5 text-gray-700 dark:text-gray-300 whitespace-nowrap">{userName(req.creatorId)}</td>
-                    <td className="px-4 py-3.5 text-gray-700 dark:text-gray-300">{getActionableSteps(req, currentUser.id).map(stepRoleLabel).join(', ')}</td>
+                    <td className="px-4 py-3.5 text-gray-700 dark:text-gray-300">{getActionableSteps(req, currentUser.id).map(stepRoleLabel).join(', ')}<DelegatedTag ids={delegatedFromOf(req, currentUser.id)} /></td>
                     <td className="px-4 py-3.5 text-gray-600 dark:text-gray-400 whitespace-nowrap">{formatDate(submittedAt(req))}</td>
                     <td className="px-4 py-3.5 text-end font-bold text-gray-900 dark:text-white whitespace-nowrap">{formatMoney(req.total)}</td>
                     <td className="px-3 py-2"><Icon name="chevronLeft" className="w-4 h-4 text-gray-300 dark:text-gray-600 ms-auto group-hover:text-blue-500 transition-colors" strokeWidth={2.5} /></td>
@@ -119,6 +127,7 @@ export default function PendingApprovals({ requisitions, currentUser, selectedId
                   <div className="text-xs text-gray-500 dark:text-gray-400 space-y-1 min-w-0">
                     <div>מבקש: {userName(req.creatorId)} · {formatDate(submittedAt(req))}</div>
                     <div className="truncate">בתפקיד: {getActionableSteps(req, currentUser.id).map(stepRoleLabel).join(', ')}</div>
+                    <DelegatedTag ids={delegatedFromOf(req, currentUser.id)} />
                   </div>
                   <div className="font-black text-gray-900 dark:text-white whitespace-nowrap">{formatMoney(req.total)}</div>
                 </div>

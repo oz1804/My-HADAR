@@ -31,7 +31,7 @@ export const loadCartRouting = (userId) => {
 export const saveCartRouting = (userId, { steps, removed = [] }) => {
   if (userId == null) return;
   const all = readAll();
-  const slim = (s) => ({ userId: s.userId, source: s.source, title: s.title });
+  const slim = (s) => ({ userId: s.userId, source: s.source, title: s.title, ...(s.forRequester != null ? { forRequester: s.forRequester } : {}) });
   all[userId] = {
     steps: steps.filter(s => s.kind === 'USER').map(slim),
     removed: removed.map(slim),

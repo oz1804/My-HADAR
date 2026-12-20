@@ -4,8 +4,7 @@ import { validateCheckout, runScreen } from '../utils/validationEngine';
 import { routingContext } from '../utils/validationScreens';
 import { loadValidationRulesSync } from '../services/validationService';
 import { isReqLineOnPo, requisitionHasPo } from '../utils/purchaseOrders';
-import { reserveFunds, releaseFunds, fundsFailureMessage } from '../services/fundsService';
-import { applyDecision, getActionableSteps, stepRoleLabel } from '../utils/approvalEngine';
+import { applyDecision, getActionableSteps, stepRoleLabel, insertApproverAfterCurrent, isUserActive, userDisplayName } from '../utils/approvalEngine';
 import { makeAction, appendActions } from '../utils/actionHistory';
 import { clearCartRouting } from '../utils/cartRouting';
 import { clearCheckoutHeader } from '../utils/checkoutDraft';
@@ -36,7 +35,8 @@ export const REQ_STATUS = {
 // אילו פעולות מותרות בכל סטטוס (המסכים ישתמשו בזה כדי להחליט אילו כפתורים להציג)
 export const REQ_STATUS_ACTIONS = {
   'INCOMPLETE': ['view', 'edit', 'copy', 'delete'],
-  'IN PROCESS': ['view', 'edit', 'copy', 'delete'],
+  // בסבב: עריכה = משיכה מהסבב. מחיקה רק אחרי המשיכה (אפיון, סעיף 4.2)
+  'IN PROCESS': ['view', 'edit', 'copy'],
   'REJECTED':   ['view', 'edit', 'copy', 'delete'],
   'APPROVED':   ['view', 'cancel', 'copy'],
   'RETURNED':   ['view', 'edit', 'cancel', 'copy'],
@@ -62,7 +62,6 @@ export const hasApprovedLines = (req) => (req?.lines || []).some(l => isLineAppr
 // השורות הנעולות שמוצגות בסל לקריאה בלבד (מאושרות ולא מבוטלות)
 export const lockedLinesOf = (req) => (req?.lines || []).filter(l => isLineApproved(req, l) && !isLineCancelled(l));
 
-const unapprovedLineIds = (req) => (req?.lines || []).filter(l => !isLineApproved(req, l)).map(l => l.id);
 // סטטוס לשמירה בלי שליחה: דרישה שאושרה נשארת בסטטוס שלה (הוחזרה מקניין / נדחתה), אחרת טיוטה.
 // דרישה שאושרה ונמצאת בדרך ל-EBS (או נכשלה שם) חוזרת ל"הוחזרה מקניין"
 const SENT_STATUSES = ['IN PROCESS', 'RECEIVED', 'PROCESSING', 'ERROR', 'APPROVAL NOT STARTED'];
@@ -72,8 +71,11 @@ const draftStatusFor = (req) => {
 };
 
 // הפעולות המותרות לדרישה מסוימת: לפי הסטטוס, ובדרישה שאושרה - בלי מחיקה, ועם ביטול גם אחרי דחייה
+// מזמין שלא יצר את הדרישה (viewerRole = 'REQUESTER'): רק צפייה והעתקה לסל (אפיון, סעיפים 2.3 ו-4.2)
+export const REQUESTER_ONLY_ACTIONS = ['view', 'copy'];
 export const getRequisitionActions = (req) => {
   const base = REQ_STATUS_ACTIONS[req?.status] || [];
+  if (req?.viewerRole === 'REQUESTER') return base.filter(a => REQUESTER_ONLY_ACTIONS.includes(a));
   if (!hasApprovedLines(req)) return base;
   const actions = base.filter(a => a !== 'delete');
   return req.status === REQ_STATUS.REJECTED ? [...actions, 'cancel'] : actions;
@@ -275,7 +277,8 @@ const requisitionLineToCartLine = (line, idx) => {
 // הריצה בשני שלבים, כמו בקונקרנט: לוקח את כל מה שב"נקלט" (בעיבוד), ואחרי רגע מסיים כל רשומה
 // ==========================================
 const DEMO_CONCURRENT_KEY = 'appDemoConcurrent';
-const DEMO_CONCURRENT_DEFAULTS = { auto: true, delaySec: 4 };
+// autoOutcome: התוצאה של הריצה האוטומטית (success / error / approvalFail) - כדי להציג גם את מסכי השגיאה
+const DEMO_CONCURRENT_DEFAULTS = { auto: true, delaySec: 4, autoOutcome: 'success' };
 const PROCESSING_MS = 1200;
 let demoRunSeq = 0;
 
@@ -309,10 +312,8 @@ const runDemoConcurrent = (setRequisitions, { outcomes = {}, approvalOutcomes = 
 
   setTimeout(() => {
     const summary = { requestId, taken: 0, created: 0, errors: 0, approvalFailed: 0, approvalRetried: 0, approvalStarted: 0 };
-    const errorIds = [];
     writeRequisitions(setRequisitions, prev => {
       const s = { requestId, taken: claimed.size, created: 0, errors: 0, approvalFailed: 0, approvalRetried: 0, approvalStarted: 0 };
-      errorIds.length = 0;
       // ניסיון חוזר להפעלת סבב: רק לדרישות שכבר היו "הסבב לא הופעל" לפני הריצה הזו
       const retryIds = retryApproval ? prev.filter(canRetryApproval).map(r => r.id) : [];
       let list = prev;
@@ -323,7 +324,7 @@ const runDemoConcurrent = (setRequisitions, { outcomes = {}, approvalOutcomes = 
           const done = finishProcessing(r, outcome, { erpNumber: nextErpNumber(list) });
           if (!done) return;
           put(done);
-          if (outcome === OUTCOMES.ERROR) { s.errors += 1; errorIds.push(r.id); }
+          if (outcome === OUTCOMES.ERROR) s.errors += 1;
           else if (outcome === OUTCOMES.APPROVAL_FAIL) s.approvalFailed += 1;
           else s.created += 1;
         } else if (retryIds.includes(r.id)) {
@@ -337,17 +338,8 @@ const runDemoConcurrent = (setRequisitions, { outcomes = {}, approvalOutcomes = 
       Object.assign(summary, s);
       return list;
     });
-    // דרישה שלא נוצרה ב-EBS - השריון שלה משתחרר (בשליחה החוזרת הוא נבדק ומשוריין מחדש)
+    // התקציב נבדק ומשוריין ב-EBS (לא בהד"ר) - אין מה לשחרר כאן
     setTimeout(() => {
-      errorIds.forEach(id => {
-        releaseFunds(id, { userId: null, reason: 'הדרישה לא נוצרה ב-ERP' }).then(({ releasedAmount }) => {
-          if (releasedAmount > 0) {
-            writeRequisitions(setRequisitions, prev => prev.map(r => (r.id === id
-              ? appendActions(r, [makeAction('FUNDS_RELEASE', { note: 'הדרישה לא נוצרה ב-ERP', amount: releasedAmount })])
-              : r)));
-          }
-        });
-      });
       resolve(summary);
     }, 0);
   }, PROCESSING_MS);
@@ -803,19 +795,15 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     });
   };
 
-  // שחרור שריון התקציב של דרישה + רישום ביומן (אם שוחרר סכום)
-  const releaseAndLog = async (reqId, reason, lineIds = null) => {
-    const { releasedAmount } = await releaseFunds(reqId, { userId: currentUser?.id, reason, lineIds });
-    if (releasedAmount > 0) {
-      patchRequisition(reqId, r => appendActions(r, [makeAction('FUNDS_RELEASE', { userId: currentUser?.id, note: reason, amount: releasedAmount })]));
-    }
-    return releasedAmount;
-  };
 
-  // הדרישות של המשתמש המחובר בלבד (מהחדשה לישנה)
+  // "הדרישות שלי": דרישות שהמשתמש יצר, וגם דרישות שבהן הוא המזמין ומישהו אחר יצר (מהחדשה לישנה).
+  // בדרישה של מזמין (viewerRole = 'REQUESTER') מותרות רק צפייה והעתקה לסל
+  const isCreatorOf = (req) => !!req && !!currentUser && String(req.creatorId) === String(currentUser.id);
+  const isRequesterOf = (req) => !!currentUser && (req?.lines || []).some(l => String(l.requester) === String(currentUser.id));
   const myRequisitions = currentUser
     ? requisitions
-        .filter(r => String(r.creatorId) === String(currentUser.id))
+        .filter(r => isCreatorOf(r) || isRequesterOf(r))
+        .map(r => (isCreatorOf(r) ? r : { ...r, viewerRole: 'REQUESTER' }))
         .sort((a, b) => new Date(b.lastUpdateDate || b.creationDate) - new Date(a.lastUpdateDate || a.creationDate))
     : [];
 
@@ -927,18 +915,13 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
 
     const actions = [];
     if (isNew) actions.push(makeAction('CREATE', { userId: currentUser.id }));
+    // התקציב לא נבדק בהד"ר: הוא נבדק ומשוריין ב-EBS (אפיון, סעיף 3.4)
     if (status === REQ_STATUS.IN_PROCESS) {
-      const funds = await reserveFunds(requisition, currentUser.id);
-      if (!funds.ok) {
-        const failed = funds.check.accounts.filter(a => !a.ok);
-        return { ok: false, message: 'לא ניתן לשריין תקציב', errors: failed.map(fundsFailureMessage) };
-      }
       // אזהרות מהוולידציות שהיו בדרישה בזמן ההגשה - נרשמות ביומן הפעולות
       if (validationWarnings.length > 0) {
         actions.push(makeAction('VALIDATION_WARNING', { userId: currentUser.id, note: validationWarnings.join(' | ') }));
       }
       actions.push(makeAction('SUBMIT', { userId: currentUser.id }));
-      actions.push(makeAction('FUNDS_RESERVE', { userId: null, amount: funds.reservedAmount }));
       actions.push(makeAction('QUEUED', { userId: null, note: requisition.staging?.attempt > 1 ? `ניסיון ${requisition.staging.attempt}` : '' }));
     }
     const finalReq = appendActions(requisition, actions);
@@ -960,12 +943,12 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
   // מחיקת דרישה (רק בסטטוסים המותרים)
   const deleteRequisition = (reqId) => {
     const req = requisitions.find(r => r.id === reqId);
+    if (req && !isCreatorOf(req)) { showToast('רק מי שיצר את הדרישה יכול למחוק אותה'); return false; }
     if (!req || !canDoAction(req, 'delete')) {
       showToast('לא ניתן למחוק דרישה בסטטוס הנוכחי');
       return false;
     }
     persistRequisitions(requisitions.filter(r => r.id !== reqId));
-    if (req.status === REQ_STATUS.IN_PROCESS || req.status === REQ_STATUS.RECEIVED) releaseFunds(reqId, { userId: currentUser?.id, reason: 'מחיקת דרישה' });
     // אם מחקנו את הדרישה שבעריכה - הסל הופך לסל של דרישה חדשה
     if (editingRequisitionId === reqId) setEditingRequisitionId(null);
     showToast(`דרישה ${requisitionRef(req)} נמחקה בהצלחה`);
@@ -975,6 +958,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
   // ביטול דרישה (רק APPROVED / RETURNED)
   const cancelRequisition = (reqId) => {
     const req = requisitions.find(r => r.id === reqId);
+    if (req && !isCreatorOf(req)) { showToast('רק מי שיצר את הדרישה יכול לבטל אותה'); return false; }
     if (!req || !canDoAction(req, 'cancel')) {
       showToast('לא ניתן לבטל דרישה בסטטוס הנוכחי');
       return false;
@@ -990,7 +974,6 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       lastUpdateDate: now,
       lines: (r.lines || []).map(l => (isLineCancelled(l) ? l : { ...l, cancelFlag: 'Y', cancelDate: now }))
     } : r)).map(r => (r.id === reqId ? appendActions(r, [makeAction('CANCEL', { userId: currentUser?.id })]) : r)));
-    releaseAndLog(reqId, 'ביטול דרישה');
     showToast(`דרישה ${requisitionRef(req)} בוטלה`);
     return true;
   };
@@ -999,6 +982,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
   const cancelRequisitionLine = (reqId, lineId) => {
     const req = requisitions.find(r => r.id === reqId);
     const line = req?.lines?.find(l => l.id === lineId);
+    if (req && !isCreatorOf(req)) { showToast('רק מי שיצר את הדרישה יכול לבטל שורות בה'); return false; }
     if (!req || !line || !canDoAction(req, 'cancel')) {
       showToast('לא ניתן לבטל שורות בדרישה בסטטוס הנוכחי');
       return false;
@@ -1021,7 +1005,6 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       makeAction('CANCEL_LINE', { userId: currentUser?.id, lineNumbers: [line.lineNumber] }),
       requisitionCancelled ? makeAction('CANCEL', { userId: null, note: 'כל שורות הדרישה בוטלו' }) : null
     ]) : r)));
-    releaseAndLog(reqId, `ביטול שורה ${line.lineNumber}`, [lineId]);
     showToast(requisitionCancelled
       ? `כל השורות בוטלו - דרישה ${requisitionRef(req)} בוטלה`
       : `שורה ${line.lineNumber} בדרישה ${requisitionRef(req)} בוטלה`);
@@ -1032,6 +1015,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
   // saveCartFirst = true -> הסל הנוכחי נשמר קודם כטיוטה. false -> הסל הנוכחי נדרס.
   const startEditRequisition = (reqId, { saveCartFirst = false } = {}) => {
     const target = requisitions.find(r => r.id === reqId);
+    if (target && !isCreatorOf(target)) { showToast('רק מי שיצר את הדרישה יכול לערוך אותה'); return false; }
     if (!target || !canDoAction(target, 'edit')) {
       // הקונקרנט כבר לקח את הדרישה (בשרת: העדכון מ"נקלט" נכשל כי הסטטוס כבר השתנה)
       showToast(target?.status === REQ_STATUS.PROCESSING
@@ -1058,7 +1042,6 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
       );
     }
     persistRequisitions(list);
-    if (isWithdraw) releaseAndLog(reqId, fromQueue ? 'משיכת הדרישה מהתור לפני העיבוד' : 'משיכת הדרישה מסבב האישורים', amend ? unapprovedLineIds(target) : null);
 
     // דרישה אחרת נטענת לסל - סבב המאשרים שנערך לסל הקודם לא עובר אליה
     if (editingRequisitionId !== reqId) clearCartRouting(currentUser?.id);
@@ -1117,7 +1100,9 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     if (!demoConcurrentEnabled || !demoConcurrent.auto) return undefined;
     const queued = requisitions.filter(r => r.status === REQ_STATUS.RECEIVED);
     if (queued.length === 0) return undefined;
-    const timer = setTimeout(() => runDemoConcurrent(setRequisitions, { retryApproval: false }), msUntilDue(queued, demoConcurrent.delaySec));
+    const outcome = demoConcurrent.autoOutcome || OUTCOMES.SUCCESS;
+    const outcomes = Object.fromEntries(queued.map(r => [r.id, outcome]));
+    const timer = setTimeout(() => runDemoConcurrent(setRequisitions, { retryApproval: false, outcomes }), msUntilDue(queued, demoConcurrent.delaySec));
     return () => clearTimeout(timer);
   }, [requisitions, demoConcurrent, demoConcurrentEnabled]);
 
@@ -1151,12 +1136,25 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     ]);
     persistRequisitions(requisitions.map(r => (r.id === reqId ? updated : r)));
     // דחייה: בדרישה שאושרה משתחרר רק השריון של השורות החדשות
-    if (result.outcome === 'REJECTED') releaseAndLog(reqId, 'דחיית הדרישה', isAmendment(req) ? unapprovedLineIds(req) : null);
     showToast(result.outcome === 'APPROVED'
       ? `דרישה ${requisitionRef(req)} אושרה סופית`
       : result.outcome === 'REJECTED' ? `דרישה ${requisitionRef(req)} נדחתה והשריון שוחרר` : `אישרת את דרישה ${requisitionRef(req)}`);
     return result.outcome;
   };
+  // המאשר הנוכחי מוסיף מאשר שייכנס לסבב מיד אחריו (אפיון, סעיף 7.5)
+  const addApproverAfterMe = (reqId, userId) => {
+    const req = requisitions.find(r => r.id === reqId);
+    const user = data.users.find(u => String(u.id) === String(userId));
+    if (!req || !user || !currentUser) return false;
+    if (!isUserActive(user)) { showToast('לא ניתן להוסיף עובד שעזב את הארגון', 'error'); return false; }
+    const steps = insertApproverAfterCurrent(req, currentUser.id, user);
+    if (!steps) { showToast('לא ניתן להוסיף את המאשר', 'error'); return false; }
+    patchRequisition(reqId, r => appendActions({ ...r, routingSteps: steps, lastUpdateDate: new Date().toISOString() },
+      [makeAction('APPROVER_ADDED', { userId: currentUser.id, note: userDisplayName(user) })]));
+    showToast(`${userDisplayName(user)} ייכנס לסבב מיד אחריך`);
+    return true;
+  };
+
   const approveRequisition = (reqId, note) => decideRequisition(reqId, 'approve', note);
   const rejectRequisition = (reqId, note) => decideRequisition(reqId, 'reject', note);
 
@@ -1220,6 +1218,7 @@ export function useAppData(currentUser, showToast, handleNavigate, setShowOrgPro
     runConcurrent,
     approveRequisition,
     rejectRequisition,
+    addApproverAfterMe,
     resetAppData
   };
 }

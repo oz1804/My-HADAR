@@ -17,3 +17,13 @@ export const approversForStaging = (steps = [], removed = []) => [
     .filter(r => isDefaultSource(r.source) && !steps.some(s => String(s.userId) === String(r.userId)))
     .map(r => ({ userId: r.userId, seq: null, source: r.source, removed: true }))
 ];
+
+// המזמינים בשורות, לפי סדר ההופעה (בלי כפילויות; שורות מבוטלות לא נספרות). בלי מזמין בשורות - המשתמש עצמו
+export const requestersOf = (lines = [], currentUserId) => {
+  const ids = [];
+  lines.forEach(l => {
+    if (l?.cancelFlag === 'Y' || l?.requester == null || l.requester === '') return;
+    if (!ids.some(id => String(id) === String(l.requester))) ids.push(l.requester);
+  });
+  return ids.length > 0 ? ids : [currentUserId];
+};

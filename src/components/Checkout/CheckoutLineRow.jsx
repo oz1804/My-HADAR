@@ -74,20 +74,21 @@ export default function CheckoutLineRow({
           : 'border border-gray-200 dark:border-gray-700 shadow-sm hover:border-blue-300 dark:hover:border-blue-700 hover:shadow-md'
     }`}>
       
-      <div className="p-4 flex flex-col lg:flex-row items-start lg:items-center gap-4 lg:gap-6">
+      {/* שורה אחת רק מ-1280: בין 1024 ל-1280 עמודת הסל צרה מדי, והשורה הייתה חורגת מהמסך */}
+      <div className="p-4 flex flex-col xl:flex-row items-start xl:items-center gap-4 xl:gap-6">
         
-        <div className="flex items-center gap-4 flex-1">
+        <div className="flex items-center gap-4 flex-1 min-w-0 w-full xl:w-auto">
           <input 
             type="checkbox" 
             checked={isSelected}
             onChange={() => onToggleSelect(line.id)}
-            className="w-4 h-4 rounded text-blue-600 border-gray-300 focus:ring-blue-500 cursor-pointer mt-1 lg:mt-0"
+            className="w-4 h-4 rounded text-blue-600 border-gray-300 focus:ring-blue-500 cursor-pointer mt-1 xl:mt-0"
           />
           <span className="font-mono text-gray-400 dark:text-gray-500 font-bold text-sm">
             #{index}
           </span>
-          <div className="flex flex-col">
-            <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 font-mono mb-0.5">
+          <div className="flex flex-col min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400 font-mono mb-0.5">
               <span>מק"ט: {line.sku || 'ללא מק"ט'}</span>
               {/* יעד הדרישה של השורה (ושירות - שתמיד בהוצאה) */}
               <span
@@ -212,7 +213,7 @@ export default function CheckoutLineRow({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 w-full lg:w-auto justify-end mt-4 lg:mt-0 shrink-0">
+        <div className="flex items-center gap-2 w-full xl:w-auto justify-end mt-4 xl:mt-0 shrink-0">
           <button 
             onClick={() => onOpenDocs(line.id)}
             className="p-2 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors cursor-pointer"

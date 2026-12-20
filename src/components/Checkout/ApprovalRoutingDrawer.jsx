@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import data from '../../data/data.json';
 import { getApprovalConfig } from '../../services/approvalConfigService';
-import { checkFunds, fundsFailureMessage } from '../../services/fundsService';
 import { buildApprovalList, isUserActive, leftOrgText, userDisplayName } from '../../utils/approvalEngine';
 import { runScreen, hasBlocking } from '../../utils/validationEngine';
 import { routingContext } from '../../utils/validationScreens';
@@ -9,24 +8,29 @@ import { useValidationRules } from '../../hooks/validationRulesContext';
 import ValidationSummary from '../Validation/ValidationSummary';
 import { loadCartRouting, saveCartRouting, clearCartRouting } from '../../utils/cartRouting';
 import { requisitionBuyerId } from '../../utils/requisitionBuyer';
-import { approversForStaging, isDefaultSource } from '../../utils/approverList';
+import { approversForStaging, isDefaultSource, requestersOf } from '../../utils/approverList';
 
 // ==========================================
 // סבב המאשרים (הסבב עצמו נקבע ב-EBS לפי ה-AME):
-// 1. "מאשרים מהד"ר" - הרשימה המועדפת של המבקש, ואם אין - הממונה הישיר. אפשר להסיר, לגרור ולהוסיף.
+// 1. "מאשרים מהד"ר" - לפי המזמין (לא לפי היוצר): הרשימה המועדפת שלו, ואם אין - הממונה הישיר שלו.
+//    כשבשורות כמה מזמינים - המאשרים של כולם לפי סדר הופעת המזמינים, ומאשר שמופיע פעמיים נכנס פעם אחת
+//    (אפיון, סעיפים 3.4 ו-7.1). אפשר להסיר, לגרור ולהוסיף.
 //    מי שהוסר נעלם מהרשימה; בהודעת הדרישה הוא נשלח עם "הוסר = TRUE" (approversForStaging).
 //    מי שנוסף נכנס אחרי המאשרים מהד"ר ולפני קבוצות האישור.
 // 2. "הסבב דורש אישור של הקבוצות הבאות" - קבוצות האישור (שיקוף של ה-AME) עם החברים, לקריאה בלבד,
 //    והקניין של הדרישה (requisitionBuyerId).
 // ==========================================
 
-const money = (n) => `₪${(Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const MEMBERS_PAGE_SIZE = 5;
 
 // התווית מעל השם, לפי מקור המאשר
-const SOURCE_LABEL = { PREFERRED: 'מהרשימה המועדפת', SUPERVISOR: 'הממונה הישיר', ADHOC: 'נוסף ידנית' };
+const SOURCE_LABEL = { PREFERRED: 'מאשר מועדף', SUPERVISOR: 'ממונה ישיר', ADHOC: 'נוסף ידנית' };
 
-const userStep = (u, source, title) => ({
+const userById = (id) => data.users.find(x => String(x.id) === String(id));
+const firstName = (id) => { const u = userById(id); return u ? userDisplayName(u) : ''; };
+
+// forRequester: המזמין שבזכותו המאשר נכנס (מאשר מועדף / ממונה ישיר שלו)
+const userStep = (u, source, title, forRequester = null) => ({
   id: `${source.toLowerCase()}-${u.id}-${Math.random().toString(36).slice(2, 8)}`,
   kind: 'USER',
   source,
@@ -34,7 +38,8 @@ const userStep = (u, source, title) => ({
   title,
   name: userDisplayName(u),
   role: u.job || 'צוות ארגוני',
-  status: 'pending'
+  status: 'pending',
+  ...(forRequester != null ? { forRequester } : {})
 });
 const DEFAULT_TITLE = { PREFERRED: 'אישור מועדף', SUPERVISOR: 'אישור ממונה ישיר', ADHOC: 'מאשר נוסף' };
 
@@ -63,24 +68,39 @@ const skippedEntry = (user, why) => ({ userId: user.id, name: userDisplayName(us
 
 // ברירת המחדל: רשימת המאשרים המועדפת של המשתמש, ואם אין - הממונה הישיר.
 // עובד שעזב את הארגון לא נכנס לסבב: מחזיר { steps, skipped, source }
-const defaultSteps = (currentUser) => {
+// ברירת המחדל של מזמין אחד: הרשימה המועדפת שלו, ואם אין (או שכל המאשרים בה עזבו) - הממונה הישיר שלו
+const defaultsForRequester = (requesterId, storedPrefs) => {
   const steps = [];
   const skipped = [];
+  const requester = userById(requesterId);
+  const preferred = storedPrefs[requesterId]?.preferredApprovers || [];
+  preferred.forEach(userId => {
+    const u = userById(userId);
+    if (u && !isUserActive(u)) skipped.push(skippedEntry(u, 'מאשר מועדף'));
+    else if (u) steps.push(userStep(u, 'PREFERRED', DEFAULT_TITLE.PREFERRED, requesterId));
+  });
+  if (steps.length > 0) return { steps, skipped, source: 'PREFERRED' };
+  const supervisor = requester ? data.users.find(u => u.id === requester.supervisor) : null;
+  if (supervisor && !isUserActive(supervisor)) skipped.push(skippedEntry(supervisor, 'ממונה ישיר'));
+  else if (supervisor) steps.push(userStep(supervisor, 'SUPERVISOR', DEFAULT_TITLE.SUPERVISOR, requesterId));
+  return { steps, skipped, source: 'SUPERVISOR' };
+};
+
+// ברירת המחדל לכל המזמינים: { steps, skipped, byRequester: [{ requesterId, source }] }
+const defaultSteps = (requesterIds) => {
   const storedPrefs = (() => {
     try { return JSON.parse(localStorage.getItem('appPreferences')) || {}; } catch { return {}; }
   })();
-  const preferred = storedPrefs[currentUser.id]?.preferredApprovers || [];
-  preferred.forEach(userId => {
-    const u = data.users.find(x => String(x.id) === String(userId));
-    if (u && !isUserActive(u)) skipped.push(skippedEntry(u, 'מאשר מועדף'));
-    else if (u) steps.push(userStep(u, 'PREFERRED', DEFAULT_TITLE.PREFERRED));
+  const steps = [];
+  const skipped = [];
+  const byRequester = [];
+  requesterIds.forEach(rid => {
+    const d = defaultsForRequester(rid, storedPrefs);
+    byRequester.push({ requesterId: rid, source: d.source });
+    d.steps.forEach(st => { if (!steps.some(x => String(x.userId) === String(st.userId))) steps.push(st); });
+    d.skipped.forEach(sk => { if (!skipped.some(x => String(x.userId) === String(sk.userId))) skipped.push(sk); });
   });
-  if (steps.length > 0) return { steps, skipped, source: 'PREFERRED' };
-  // אין רשימה מועדפת (או שכל המאשרים בה עזבו את הארגון) - הממונה הישיר
-  const supervisor = data.users.find(u => u.id === currentUser.supervisor);
-  if (supervisor && !isUserActive(supervisor)) skipped.push(skippedEntry(supervisor, 'ממונה ישיר'));
-  else if (supervisor) steps.push(userStep(supervisor, 'SUPERVISOR', DEFAULT_TITLE.SUPERVISOR));
-  return { steps, skipped, source: 'SUPERVISOR' };
+  return { steps, skipped, byRequester };
 };
 
 // סבב שנשמר לסל: המאשרים שהמבקש קבע, בסדר שקבע (משתמש שכבר לא קיים - לא נטען; מי שעזב את הארגון - לא נכנס)
@@ -90,7 +110,7 @@ const restoredSteps = (saved) => {
     const u = data.users.find(x => String(x.id) === String(s.userId));
     if (!u) return [];
     if (!isUserActive(u)) { skipped.push(skippedEntry(u, 'מהסבב שנשמר בסל')); return []; }
-    return [userStep(u, s.source, s.title || DEFAULT_TITLE[s.source] || DEFAULT_TITLE.ADHOC)];
+    return [userStep(u, s.source, s.title || DEFAULT_TITLE[s.source] || DEFAULT_TITLE.ADHOC, s.forRequester ?? null)];
   });
   return { steps, skipped };
 };
@@ -146,11 +166,13 @@ const StageDot = ({ n, tone }) => (
   <span className={`w-6 h-6 rounded-full border-2 bg-white dark:bg-gray-800 flex items-center justify-center text-[10px] font-black shrink-0 ${tone}`}>{n}</span>
 );
 
-export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, lines, validationMessages = [], headerOrg, editingRequisitionId, onSubmitApproval, onOpenPreferredApprovers }) {
+export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, lines, validationMessages = [], headerOrg, onSubmitApproval, onOpenPreferredApprovers }) {
   // המגירה מורכבת מחדש בכל פתיחה, ולכן המצב ההתחלתי מחושב פעם אחת כאן.
   // סבב שהמשתמש ערך נשמר לסל (localStorage) עד השליחה, ונטען במקום ברירת המחדל
   const [savedRouting] = useState(() => loadCartRouting(currentUser.id));
-  const [defaults] = useState(() => defaultSteps(currentUser));
+  const [requesterIds] = useState(() => requestersOf(lines, currentUser.id));
+  const [defaults] = useState(() => defaultSteps(requesterIds));
+  const onlyMe = requesterIds.length === 1 && String(requesterIds[0]) === String(currentUser.id);
   const [initial] = useState(() => (savedRouting ? restoredSteps(savedRouting) : defaults));
   const [hadarSteps, setHadarSteps] = useState(initial.steps);
   // מהרשימה המועדפת / הממונה שהוסרו - נעלמים מהרשימה, ונשלחים בהודעה עם "הוסר = TRUE"
@@ -160,24 +182,22 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
   const [selectedUserToAdd, setSelectedUserToAdd] = useState('');
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [config, setConfig] = useState(null);
-  const [funds, setFunds] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const validationRules = useValidationRules();
 
-  // הגדרות הסבב (שיקוף קבוצות ה-AME) ובדיקת התקציב - דרך שכבת השירותים
+  // הגדרות הסבב (שיקוף קבוצות ה-AME) - דרך שכבת השירותים.
+  // התקציב לא נבדק כאן: הוא נבדק ומשוריין ב-EBS (אפיון, סעיף 3.4)
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getApprovalConfig(), checkFunds(lines, { excludeRequisitionId: editingRequisitionId })]).then(([cfg, fundsResult]) => {
-      if (cancelled) return;
-      setConfig(cfg);
-      setFunds(fundsResult);
+    getApprovalConfig().then((cfg) => {
+      if (!cancelled) setConfig(cfg);
     }, (err) => {
       if (!cancelled) setLoadError(err?.message || 'לא ניתן לטעון את סבב המאשרים.');
     });
     return () => { cancelled = true; };
-  }, [lines, editingRequisitionId]);
+  }, []);
 
   const buyerId = useMemo(() => requisitionBuyerId(lines), [lines]);
 
@@ -201,14 +221,13 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
     clearCartRouting(currentUser.id);
     setIsCustomized(false);
     setRemoved([]);
-    setHadarSteps(defaultSteps(currentUser).steps);
+    setHadarSteps(defaultSteps(requesterIds).steps);
   };
 
-  const fundsFailures = funds && !funds.ok ? funds.accounts.filter(a => !a.ok).map(fundsFailureMessage) : [];
-  const isLoading = !config || !funds;
+  const isLoading = !config;
   const routing = useMemo(() => (config ? routingContext({ steps: routingSteps, lines }) : null), [config, routingSteps, lines]);
   const routingMessages = useMemo(() => (routing ? runScreen('APPROVAL_ROUTING', routing, validationRules) : []), [routing, validationRules]);
-  const canSubmit = !isLoading && !isSubmitting && routingSteps.length > 0 && routingErrors.length === 0 && !hasBlocking(routingMessages) && funds.ok;
+  const canSubmit = !isLoading && !isSubmitting && routingSteps.length > 0 && routingErrors.length === 0 && !hasBlocking(routingMessages);
 
   const inList = (userId) => hadarSteps.some(s => String(s.userId) === String(userId));
   const addableUsers = data.users.filter(u => u.id !== currentUser.id && isUserActive(u) && !inList(u.id));
@@ -219,7 +238,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
     if (!u) return;
     // מועדף / ממונה שהוסר ונוסף שוב - חוזר עם המקור שלו ("הוסר = FALSE")
     const wasRemoved = removed.find(r => String(r.userId) === String(u.id));
-    const step = wasRemoved ? userStep(u, wasRemoved.source, wasRemoved.title || DEFAULT_TITLE[wasRemoved.source]) : userStep(u, 'ADHOC', DEFAULT_TITLE.ADHOC);
+    const step = wasRemoved ? userStep(u, wasRemoved.source, wasRemoved.title || DEFAULT_TITLE[wasRemoved.source], wasRemoved.forRequester ?? null) : userStep(u, 'ADHOC', DEFAULT_TITLE.ADHOC);
     if (wasRemoved) setRemoved(prev => prev.filter(r => String(r.userId) !== String(u.id)));
     setHadarSteps(prev => [...prev, step]);
     setSelectedUserToAdd('');
@@ -230,7 +249,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
     const step = hadarSteps.find(s => s.id === stepId);
     if (!step) return;
     if (isDefaultSource(step.source)) {
-      setRemoved(prev => [...prev.filter(r => String(r.userId) !== String(step.userId)), { userId: step.userId, source: step.source, title: step.title }]);
+      setRemoved(prev => [...prev.filter(r => String(r.userId) !== String(step.userId)), { userId: step.userId, source: step.source, title: step.title, ...(step.forRequester != null ? { forRequester: step.forRequester } : {}) }]);
     }
     setHadarSteps(prev => prev.filter(s => s.id !== stepId));
     markCustomized();
@@ -317,25 +336,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
 
         <div className="flex-1 overflow-y-auto p-6 scrollbar-thin space-y-5">
 
-          {/* --- בדיקת תקציב --- */}
-          {loadError ? (
-            <ErrorBox title="לא ניתן לבדוק תקציב ולטעון את סבב המאשרים" messages={[loadError]} />
-          ) : !funds ? (
-            <div className="flex items-center gap-2 p-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-gray-100 dark:border-gray-700 text-xs font-bold text-gray-500 dark:text-gray-400">
-              <span className="w-3.5 h-3.5 border-2 border-gray-300 border-t-blue-500 rounded-full animate-spin"></span>
-              בודק תקציב...
-            </div>
-          ) : funds.ok ? (
-            <div data-testid="funds-ok" className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-300">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 shrink-0 mt-0.5"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z" clipRule="evenodd" /></svg>
-              <div className="min-w-0">
-                <div className="font-black">בדיקת התקציב עברה בהצלחה</div>
-                <div className="font-medium mt-0.5">בעת השליחה יישוריין {money(funds.totalRequired)} ב-{funds.accounts.length} {funds.accounts.length === 1 ? 'סעיף' : 'סעיפים'}.</div>
-              </div>
-            </div>
-          ) : (
-            <ErrorBox title="אין מספיק תקציב - לא ניתן לשלוח לאישור" messages={fundsFailures} />
-          )}
+          {loadError && <ErrorBox title="לא ניתן לטעון את סבב המאשרים" messages={[loadError]} />}
 
           <ValidationSummary messages={validationMessages} titles={{ WARNING: 'אזהרות (אפשר לשלוח, והן יירשמו ביומן הפעולות)' }} />
           <ValidationSummary messages={routingMessages} titles={{ ERROR: 'לא ניתן לשלוח לאישור' }} />
@@ -352,7 +353,11 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
           <section aria-labelledby="hadar-approvers-title" data-testid="hadar-approvers">
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <h4 id="hadar-approvers-title" className="text-sm font-black text-gray-800 dark:text-gray-100">מאשרים מהד"ר</h4>
-              {defaults.source === 'PREFERRED' ? (
+              {!onlyMe ? (
+                <span data-testid="approvers-source" className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                  {requesterIds.length > 1 ? 'לפי המזמינים: ' : 'לפי המזמין: '}{requesterIds.map(firstName).filter(Boolean).join(', ')}
+                </span>
+              ) : defaults.byRequester[0]?.source === 'PREFERRED' ? (
                 <span data-testid="approvers-source" className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">מהרשימה המועדפת שלך</span>
               ) : (
                 <>
@@ -384,7 +389,10 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
                     <div className={`flex-1 min-w-0 flex items-center gap-3 p-3 rounded-2xl border bg-white dark:bg-gray-800/40 shadow-sm cursor-grab active:cursor-grabbing transition-all ${draggedIndex === index ? 'border-indigo-400 border-dashed bg-indigo-50/50 dark:bg-indigo-900/30' : 'border-gray-200 dark:border-gray-700 hover:shadow-md'}`}>
                       <span className="w-10 h-10 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 font-black flex items-center justify-center shrink-0 pointer-events-none">{step.name?.charAt(0) || '?'}</span>
                       <div className="min-w-0 flex-1 pointer-events-none">
-                        <div className="text-[10.5px] font-black text-indigo-600 dark:text-indigo-400">{SOURCE_LABEL[step.source] || SOURCE_LABEL.ADHOC}</div>
+                        <div className="text-[10.5px] font-black text-indigo-600 dark:text-indigo-400" data-testid="step-source-label">
+                          {SOURCE_LABEL[step.source] || SOURCE_LABEL.ADHOC}
+                          {!onlyMe && step.forRequester != null && <span className="font-bold text-indigo-500/80 dark:text-indigo-300/80"> · של {firstName(step.forRequester)}</span>}
+                        </div>
                         <div className="font-black text-gray-900 dark:text-white leading-tight truncate">{step.name}</div>
                         <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{step.role}</div>
                       </div>
@@ -502,7 +510,7 @@ export default function ApprovalRoutingDrawer({ isOpen, onClose, currentUser, li
             onClick={handleSubmit}
           >
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" /></svg>
-            {isSubmitting ? 'משריין תקציב ושולח...' : 'שלח דרישה לאישור'}
+            {isSubmitting ? 'שולח...' : 'שלח דרישה לאישור'}
           </button>
         </div>
       </div>

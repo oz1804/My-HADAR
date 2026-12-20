@@ -4,7 +4,7 @@ import { ACTION_META, formatMoney, formatDate, formatDateTime, currencySymbol, l
 import { StatusBadge, Icon } from './RequisitionUiParts';
 import { getPoLinkForReqLine, requisitionHasPo } from '../../utils/purchaseOrders';
 import { PoLineLinkChip } from '../PurchaseOrders/PoLinks';
-import { normalizeSteps, getCurrentStage, stepRoleLabel, isSerialGroup, nextSerialMember } from '../../utils/approvalEngine';
+import { normalizeSteps, getCurrentStage, stepRoleLabel, isSerialGroup, nextSerialMember, isUserActive, userDisplayName } from '../../utils/approvalEngine';
 import { ACTION_CODES } from '../../utils/actionHistory';
 import data from '../../data/data.json';
 import { runScreen, visibleMessages, messagesFor, hasBlocking } from '../../utils/validationEngine';
@@ -303,6 +303,8 @@ function RoutingTimeline({ steps: rawSteps, reqStatus }) {
                     {stageSizes[step.stage] > 1 && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300">במקביל</span>}
                   </div>
                   <div className="font-bold text-gray-900 dark:text-white leading-tight">{step.name}</div>
+                  {step.delegatedFrom != null && <div className="text-[11px] font-semibold text-violet-700 dark:text-violet-300" data-testid="delegated-tag">הואצל מ{userName(step.delegatedFrom)}</div>}
+                  {step.addedBy != null && <div className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">נוסף על ידי {userName(step.addedBy)}</div>}
                   <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 break-words">
                     {isSerialGroup(step)
                       ? `חברי הקבוצה, לפי סדר האישור: ${(step.members || []).map((id, i) => `${i + 1}. ${userName(id)}`).join(' · ') || '—'}`
@@ -383,8 +385,12 @@ function ActionHistory({ history }) {
 // ==========================================
 // לוח החלטה למאשר (אישור / דחייה + הערה)
 // ==========================================
-function ApprovalPanel({ steps, onApprove, onReject, requisition }) {
+function ApprovalPanel({ steps, onApprove, onReject, onAddApprover, currentUserId, requisition }) {
   const [note, setNote] = useState('');
+  const [addUserId, setAddUserId] = useState('');
+  // מאשרים שאפשר להוסיף אחרי המאשר הנוכחי: פעילים, לא הוא עצמו ולא יוצר הדרישה
+  const addable = data.users.filter(u => isUserActive(u) && String(u.id) !== String(currentUserId) && String(u.id) !== String(requisition?.creatorId));
+  const delegatedFrom = steps.map(s => s.delegatedFrom).filter(v => v != null);
   // ולידציות "אישור או דחייה של דרישה" - נבדקות לפי ההחלטה שנבחרה
   const rules = useValidationRules();
   const [attemptedDecision, setAttemptedDecision] = useState(null);
@@ -403,6 +409,7 @@ function ApprovalPanel({ steps, onApprove, onReject, requisition }) {
         הדרישה ממתינה לאישורך
       </div>
       <p className="text-xs text-blue-800/80 dark:text-blue-200/80 mt-1">בתפקיד: {steps.map(stepRoleLabel).join(', ')}</p>
+      {delegatedFrom.length > 0 && <p className="text-xs font-bold text-violet-700 dark:text-violet-300 mt-1" data-testid="delegated-note">הואצל מ{delegatedFrom.map(userName).join(', ')}</p>}
       <div data-validation-field="note">
         <FieldLabelRow messages={noteMessages} className="mt-4">
           <label htmlFor="approval-note" className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">הערה {`(חובה בדחייה)`}</label>
@@ -427,6 +434,23 @@ function ApprovalPanel({ steps, onApprove, onReject, requisition }) {
           דחייה
         </button>
       </div>
+      {onAddApprover && (
+        <div className="mt-4 pt-4 border-t border-blue-100 dark:border-blue-800/50" data-testid="add-approver-after">
+          <label htmlFor="add-approver-after" className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">הוספת מאשר אחריך</label>
+          <div className="flex gap-2">
+            <select id="add-approver-after" value={addUserId} onChange={(e) => setAddUserId(e.target.value)}
+              className="flex-1 min-w-0 p-2 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-900/50 text-sm outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="">בחר משתמש...</option>
+              {addable.map(u => <option key={u.id} value={u.id}>{userDisplayName(u)}{u.job ? ` - ${u.job}` : ''}</option>)}
+            </select>
+            <button type="button" disabled={!addUserId} onClick={() => { if (onAddApprover(addUserId)) setAddUserId(''); }}
+              className="px-4 py-2 rounded-xl font-bold text-sm bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-blue-300 dark:border-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer">
+              הוסף
+            </button>
+          </div>
+          <p className="text-[11.5px] text-gray-500 dark:text-gray-400 mt-1.5">המאשר ייכנס לסבב מיד אחריך, אחרי שתאשר.</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -473,6 +497,11 @@ export default function RequisitionDetails({ requisition: req, isEditing, onActi
             {req.description || 'ללא תיאור'}
           </p>
           {isApproverView && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">מבקש: <span className="font-bold text-gray-700 dark:text-gray-200">{userName(req.creatorId) || '—'}</span></p>}
+          {!isApproverView && req.viewerRole === 'REQUESTER' && (
+            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400" data-testid="requester-note">
+              את/ה המזמין בדרישה הזו. היא נוצרה על ידי <span className="font-bold text-gray-700 dark:text-gray-200">{userName(req.creatorId) || '—'}</span>, ולכן אפשר רק לצפות בה ולהעתיק אותה לסל.
+            </p>
+          )}
           {req.status === 'RETURNED' && req.returnReason && (
             <p className="mt-3 max-w-xl p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800/50 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
               <span className="font-black">סיבת ההחזרה מהקניין: </span>{req.returnReason}
@@ -522,7 +551,7 @@ export default function RequisitionDetails({ requisition: req, isEditing, onActi
       {!isApproverView && <RequisitionLifecyclePanel req={req} />}
 
       {isApproverView && approval.steps.length > 0 && (
-        <ApprovalPanel steps={approval.steps} onApprove={approval.onApprove} onReject={approval.onReject} requisition={req} />
+        <ApprovalPanel steps={approval.steps} onApprove={approval.onApprove} onReject={approval.onReject} onAddApprover={approval.onAddApprover} currentUserId={approval.currentUserId} requisition={req} />
       )}
 
       {/* --- התראה: הדרישה פתוחה בסל --- */}
